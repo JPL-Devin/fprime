@@ -12,6 +12,9 @@
     "Svc.DpManager": "DataProducts.dpMgr",
     "Svc.DpWriter": "DataProducts.dpWriter",
     "Svc.Health": "CdhCore.health",
+    "Svc.SystemResources": "Ref.systemResources",
+    "Svc.Version": "CdhCore.version",
+    "flightDirectory": ".",
     "Svc.DpCatalog.producer.command": "Ref.dpDemo.Dp",
     "Svc.DpCatalog.producer.args": [
         "IMMEDIATE",
