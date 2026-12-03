@@ -21,6 +21,11 @@ also runs for merge groups and on manual dispatch (`repos`, `pr_number` or `fpri
 | `repos[].failure_policy` | `block`: a failure is a red check and fails the orchestrator job; `notify`: neutral (non-blocking) check |
 | `repos[].on_pr` | `false`: never dispatched for a PR head (merge queue and manual `fprime_ref` runs only) |
 
+For a PR, the revision dispatched is GitHub's test merge of the PR head into its base branch (the
+commit behind `refs/pull/<N>/merge`, in this repository even for fork PRs), as a `pull_request`
+workflow would build; the Check Run is still reported on the PR head. A PR with conflicts is tested
+at its head as is.
+
 Orchestrator-side faults (dispatch error, run never started, polling lost the run) fail the job
 whatever the policy. A re-run of the orchestrator re-dispatches only the repos whose check is not green.
 

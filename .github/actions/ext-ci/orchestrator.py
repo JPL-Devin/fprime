@@ -85,7 +85,12 @@ def parse_ts(s: str) -> datetime:
 
 def fprime_rev(target: dict) -> str:
     """Short 'owner/repo@sha7' label of the F´ revision under test, for messages."""
-    return f"{target['head_repo']}@{target['head_sha'][:7]}"
+    if target.get("merged_into"):
+        return (
+            f"{target['head_repo']}@{target['head_sha'][:7]} merged into {target['merged_into']} "
+            f"({target['test_repo']}@{target['test_sha'][:7]})"
+        )
+    return f"{target['test_repo']}@{target['test_sha'][:7]}"
 
 
 # ---------------------------------------------------------------- GitHub REST client
@@ -214,8 +219,10 @@ def resolve_target() -> dict:
     """Decide which F´ revision is under test from the triggering event.
 
     Returns a dict with: `pr` (number or None), `head_repo` / `head_sha` / `head_branch` (the revision
-    to test; PR-author-controlled: forwarded verbatim as the dispatch inputs the external `ci.yml`
-    checks out, and otherwise used only to find the PR and as display text),
+    the Check Runs are reported on; PR-author-controlled, otherwise used only to find the PR and as
+    display text), `test_repo` / `test_sha` (the revision forwarded verbatim as the dispatch inputs the
+    external `ci.yml` checks out: for a PR, GitHub's test merge of the head into the base branch, see
+    `use_merge_commit`; otherwise the head itself), `merged_into` (base branch when a merge is tested),
     `base_ref` (trusted branch the run was started from; drives the external branch lookup) and
     Raises RuntimeError when a PR run no longer matches an open PR or `pr_number` is not numeric,
     ApiError when a manual PR/ref does not exist."""
@@ -225,6 +232,7 @@ def resolve_target() -> dict:
         "head_sha": None,
         "head_branch": None,
         "base_ref": None,
+        "merged_into": None,
     }
     if EVENT_NAME == "workflow_run":
         wr = EVENT["workflow_run"]
@@ -235,6 +243,7 @@ def resolve_target() -> dict:
             # Merge-queue branch gh-readonly-queue/<base>/pr-<N>-<sha>: checks go on the queue SHA, no PR.
             m = re.match(r"^gh-readonly-queue/(.+?)/pr-\d+-", t["head_branch"] or "")
             t["base_ref"] = m.group(1) if m else env.get("GITHUB_REF_NAME")
+            t.update(test_repo=t["head_repo"], test_sha=t["head_sha"])
             return t
         # workflow_run.pull_requests is empty for fork PRs; find the PR by commit, then by head ref.
         prs = own.get(f"/repos/{REPO}/commits/{t['head_sha']}/pulls?per_page=20")
@@ -260,6 +269,7 @@ def resolve_target() -> dict:
                 "the PR may have been updated or closed"
             )
         t["pr"], t["base_ref"] = pr["number"], pr["base"]["ref"]
+        use_merge_commit(t)
     elif EVENT_NAME == "workflow_dispatch":
         pr_number = (env.get("INPUT_PR_NUMBER") or "").strip()
         if pr_number:
@@ -273,6 +283,7 @@ def resolve_target() -> dict:
                 head_branch=pr["head"]["ref"],
                 base_ref=pr["base"]["ref"],
             )
+            use_merge_commit(t)
         else:
             ref = (env.get("INPUT_FPRIME_REF") or "").strip() or env["GITHUB_REF_NAME"]
             commit = own.get(f"/repos/{REPO}/commits/{q(ref)}")
@@ -282,7 +293,37 @@ def resolve_target() -> dict:
             )
     else:
         raise RuntimeError(f"unsupported event: {EVENT_NAME}")
+    t.setdefault("test_repo", t["head_repo"])
+    t.setdefault("test_sha", t["head_sha"])
     return t
+
+
+def use_merge_commit(t: dict) -> None:
+    """Point `test_repo` / `test_sha` of a PR target at GitHub's test merge commit (what
+    refs/pull/<N>/merge points to), so the PR is tested merged into its base branch like a
+    `pull_request` workflow would.
+
+    The merge commit is used only when its second parent is the head SHA already resolved in `t`, so
+    a push to the PR after this run was triggered cannot change the code under test. GitHub computes
+    mergeability in the background: wait briefly while it is unknown. Leaves `t` untouched (the head
+    is tested) when the PR has conflicts or no matching merge commit appears in time."""
+    for delay in (0, 5, 10, 20):
+        time.sleep(delay)
+        pr = own.get(f"/repos/{REPO}/pulls/{t['pr']}")
+        if pr["head"]["sha"] != t["head_sha"] or pr["mergeable"] is False:
+            break
+        if pr["mergeable"] and pr.get("merge_commit_sha"):
+            merge = own.get(f"/repos/{REPO}/commits/{pr['merge_commit_sha']}")
+            parents = [p["sha"] for p in merge["parents"]]
+            if len(parents) == 2 and parents[1] == t["head_sha"]:
+                t.update(
+                    test_repo=REPO, test_sha=merge["sha"], merged_into=t["base_ref"]
+                )
+                return
+    log(
+        f"::warning::no test merge commit for PR #{t['pr']} at {t['head_sha'][:7]} "
+        f"(mergeable: {pr['mergeable']}); testing the PR head as is"
+    )
 
 
 def changed_files(target: dict) -> list[str] | None:
@@ -416,8 +457,8 @@ def dispatch_one(manifest: dict, entry: dict, target: dict, state: dict) -> None
             {
                 "ref": s["ext_ref"],
                 "inputs": {
-                    "fprime_repository": target["head_repo"],
-                    "fprime_ref": target["head_sha"],
+                    "fprime_repository": target["test_repo"],
+                    "fprime_ref": target["test_sha"],
                     "fprime_pr_number": str(target["pr"] or ""),
                     "dispatch_id": f"{RUN_ID}-{ATTEMPT}-{entry['id']}",
                 },
