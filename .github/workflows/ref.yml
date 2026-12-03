@@ -76,7 +76,7 @@ jobs:
         include:
           - runner: ubuntu-22.04
           - runner: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     runs-on: ${{ github.event.inputs.runner || matrix.runner }}
     steps:
       - name: "Checkout F' Repository"
@@ -132,8 +132,8 @@ jobs:
           gds-args: "--dictionary build-artifacts/*/Ref/dict/RefTopologyDictionary.json"
           # No path: TestDeploymentsProject/pytest.ini collects the Ref tests and every framework test/int folder
           pytest-args: "--deployment-config ${{ github.workspace }}/TestDeploymentsProject/Ref/test/int/int_config.json"
-          # The suite runs close to the default 300s under valgrind, and the Fpy sequence adds about a minute
-          timeout: "600"
+          # The Ref and reusable tests together take about 15 minutes without valgrind
+          timeout: "2400"
           valgrind: ${{ runner.os == 'Linux' && 'true' || 'false' }}
 
   unit-tests:

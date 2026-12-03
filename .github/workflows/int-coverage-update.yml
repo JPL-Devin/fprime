@@ -66,6 +66,8 @@ jobs:
           binary: "build-artifacts/*/Ref/bin/Ref"
           gds-args: "--dictionary build-artifacts/*/Ref/dict/RefTopologyDictionary.json"
           pytest-args: "--deployment-config ${{ github.workspace }}/TestDeploymentsProject/Ref/test/int/int_config.json"
+          # The Ref and reusable tests together take about 15 minutes
+          timeout: "1800"
           valgrind: "false"
       - name: "Coverage (common, gcovr only from int-test data)"
         id: cov
