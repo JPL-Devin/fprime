@@ -23,8 +23,8 @@ also runs for merge groups and on manual dispatch (`repos`, `pr_number` or `fpri
 
 For a PR, the revision dispatched is GitHub's test merge of the PR head into its base branch (the
 commit behind `refs/pull/<N>/merge`, in this repository even for fork PRs), as a `pull_request`
-workflow would build; the Check Run is still reported on the PR head. A PR with conflicts is tested
-at its head as is.
+workflow would build; the Check Run is still reported on the PR head. A PR with conflicts has no such
+commit: the orchestrator fails without dispatching, as a `pull_request` workflow would not start.
 
 Orchestrator-side faults (dispatch error, run never started, polling lost the run) fail the job
 whatever the policy. A re-run of the orchestrator re-dispatches only the repos whose check is not green.

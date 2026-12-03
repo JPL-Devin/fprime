@@ -223,8 +223,9 @@ def resolve_target() -> dict:
     display text), `test_repo` / `test_sha` (the revision forwarded verbatim as the dispatch inputs the
     external `ci.yml` checks out: for a PR, GitHub's test merge of the head into the base branch, see
     `use_merge_commit`; otherwise the head itself), `merged_into` (base branch when a merge is tested),
-    `base_ref` (trusted branch the run was started from; drives the external branch lookup) and
-    Raises RuntimeError when a PR run no longer matches an open PR or `pr_number` is not numeric,
+    `base_ref` (trusted branch the run was started from; drives the external branch lookup).
+    Raises RuntimeError when a PR run no longer matches an open PR, the PR has no merge commit (see
+    `use_merge_commit`) or `pr_number` is not numeric,
     ApiError when a manual PR/ref does not exist."""
     t = {
         "pr": None,
@@ -303,26 +304,22 @@ def use_merge_commit(t: dict) -> None:
     refs/pull/<N>/merge points to), so the PR is tested merged into its base branch like a
     `pull_request` workflow would.
 
-    The merge commit is used only when its second parent is the head SHA already resolved in `t`, so
-    a push to the PR after this run was triggered cannot change the code under test. GitHub computes
-    mergeability in the background: wait briefly while it is unknown. Leaves `t` untouched (the head
-    is tested) when the PR has conflicts or no matching merge commit appears in time."""
-    for delay in (0, 5, 10, 20):
+    The merge commit must have the head SHA already resolved in `t` as its second parent, so a push to
+    the PR after this run was triggered cannot change the code under test. GitHub computes the merge
+    in the background: one retry. Raises RuntimeError when there is none (conflicts, PR updated)."""
+    for delay in (0, 10):
         time.sleep(delay)
         pr = own.get(f"/repos/{REPO}/pulls/{t['pr']}")
-        if pr["head"]["sha"] != t["head_sha"] or pr["mergeable"] is False:
-            break
-        if pr["mergeable"] and pr.get("merge_commit_sha"):
+        if pr["mergeable"] and pr["head"]["sha"] == t["head_sha"]:
             merge = own.get(f"/repos/{REPO}/commits/{pr['merge_commit_sha']}")
-            parents = [p["sha"] for p in merge["parents"]]
-            if len(parents) == 2 and parents[1] == t["head_sha"]:
+            if [p["sha"] for p in merge["parents"]][1:] == [t["head_sha"]]:
                 t.update(
                     test_repo=REPO, test_sha=merge["sha"], merged_into=t["base_ref"]
                 )
                 return
-    log(
-        f"::warning::no test merge commit for PR #{t['pr']} at {t['head_sha'][:7]} "
-        f"(mergeable: {pr['mergeable']}); testing the PR head as is"
+    raise RuntimeError(
+        f"no merge commit of PR #{t['pr']} at {t['head_sha'][:7]} into {t['base_ref']}; "
+        "the PR has conflicts or was updated"
     )
 
 
