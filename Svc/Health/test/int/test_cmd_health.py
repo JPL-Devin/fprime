@@ -18,11 +18,12 @@ def test_send_health_command(fprime_test_api):
      health.HLTH_PING_ENABLE,["FileManager","DISABLED/ENABLED"]
      health.HLTH_CHNG_PING,["FileManager",1,100]
     """
+    flight_dir = (fprime_test_api.load_config_file() or {}).get("flightDirectory", "/tmp")
     fileuplink_int_dir = (
         Path(__file__).resolve().parents[3] / "FileUplink" / "test" / "int"
     )
     fprime_test_api.uplink_file_and_await_completion(
-        str(fileuplink_int_dir / "1MiB.txt"), "/tmp/1MiB.txt", timeout=100
+        str(fileuplink_int_dir / "1MiB.txt"), f"{flight_dir}/1MiB.txt", timeout=100
     )
 
     # Enable all telemetry packet groups so CommandErrors and PingLateWarnings are emitted
@@ -113,48 +114,48 @@ def test_send_health_command(fprime_test_api):
     )
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/1MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/1MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(50)
     # expected trigger warning hi
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
     time.sleep(10)
     fprime_test_api.send_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "AppendFile",
-        ["/tmp/2MiB.txt", "/tmp/2MiB.txt"],
+        [f"{flight_dir}/2MiB.txt", f"{flight_dir}/2MiB.txt"],
     )
 
     # If no constraints are specified on the channels, the predicate will always return true        # confirm PingLateWarnings
@@ -163,8 +164,9 @@ def test_send_health_command(fprime_test_api):
     )
     fprime_test_api.assert_telemetry(WarnHi_error, timeout=125)
 
-    # Cleanup directory
-    fprime_test_api.send_command(
+    # Cleanup directory, waiting for the queued appends so that later tests find FileManager idle
+    fprime_test_api.send_and_assert_command(
         fprime_test_api.get_mnemonic("Svc.FileManager") + "." + "RemoveFile",
-        ["/tmp/2MiB.txt", True],
+        [f"{flight_dir}/2MiB.txt", True],
+        timeout=120,
     )
