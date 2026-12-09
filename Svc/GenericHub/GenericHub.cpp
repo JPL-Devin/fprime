@@ -85,8 +85,8 @@ void GenericHub ::cmdDispIn_handler(FwIndexType portNum, Fw::ComBuffer& data, U3
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, static_cast<FwAssertArgType>(status));
     FwSizeType size = serializer.getSize();
 
-    if ((this->send_data(HUB_TYPE_CMD_DISP, portNum, buffer, size) != Fw::Success::SUCCESS) &&
-        this->isConnected_cmdRespOut_OutputPort(portNum)) {
+    const Fw::Success sendStatus = this->send_data(HUB_TYPE_CMD_DISP, portNum, buffer, size);
+    if ((sendStatus != Fw::Success::SUCCESS) && this->isConnected_cmdRespOut_OutputPort(portNum)) {
         // Fail the dropped command back to its sender; opcode stays 0 if the packet is too short to hold one
         FwPacketDescriptorType descriptor = 0;
         FwOpcodeType opCode = 0;
