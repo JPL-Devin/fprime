@@ -15,6 +15,8 @@ name one packet whose channels update at least once per rate-group tick:
     "Svc.TlmPacketizer.quietSeconds": 4,
     "Svc.TlmPacketizer.tickSeconds": 1
 
+The tests are skipped when ``Svc.TlmPacketizer`` is not mapped.
+
 ``quietSeconds`` is how long a packet must stay silent to count as "not sent"; it
 must exceed the packetizer's run period. ``tickSeconds`` is the period of the
 packetizer's ``Run`` port, used to size the rate-override observation window.
@@ -90,8 +92,14 @@ class Packetizer:
         self.command("CLEAR_PACKET_OVERRIDE", [self.section, self.packet_id])
 
 
+def skip_if_unmapped(api):
+    if "Svc.TlmPacketizer" not in (api.load_config_file() or {}):
+        pytest.skip("Svc.TlmPacketizer is not mapped in the deployment configuration")
+
+
 @pytest.fixture
 def packetizer(fprime_test_api):
+    skip_if_unmapped(fprime_test_api)
     pkt = Packetizer(fprime_test_api)
     fprime_test_api.clear_histories()
     yield pkt
@@ -276,6 +284,7 @@ def test_send_empty_packet(fprime_test_api):
     The deployment starting at all demonstrates that setPacketList accepted the empty packet.
     SEND_PKT on it must complete with OK and emit PacketSent rather than PacketNotFound.
     """
+    skip_if_unmapped(fprime_test_api)
     packetizer = fprime_test_api.get_mnemonic("Svc.TlmPacketizer")
     events = [
         fprime_test_api.get_event_pred(f"{packetizer}.PacketSent", [EMPTY_PACKET_ID])

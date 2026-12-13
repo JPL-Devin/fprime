@@ -7,6 +7,7 @@ Test the core functionality of the CdhCore subtopology with:
 """
 
 import random
+from fprime_gds.common.testing_fw import predicates
 from fprime_gds.common.testing_fw.api import IntegrationTestAPI
 
 
@@ -59,13 +60,15 @@ def test_command_and_event_with_many_args(fprime_test_api: IntegrationTestAPI):
 def test_telemetry_update(fprime_test_api: IntegrationTestAPI):
     """Test that we can receive telemetry updates with expected values"""
     fprime_test_api.set_tlm_packet_level(3)
+    no_op = f"{fprime_test_api.get_mnemonic('Svc.CommandDispatcher')}.CMD_NO_OP"
+    # A command forces a fresh sample: some telemetry components only send channels that changed
     fprime_test_api.clear_histories()
-    # Read two samples so the second is guaranteed fresh (not stale from prior test)
-    samples = fprime_test_api.await_telemetry_count(2, "CommandsDispatched", timeout=10)
-    assert len(samples) >= 2
-    before = samples[-1].val_obj.val
-    fprime_test_api.send_and_assert_command(
-        f"{fprime_test_api.get_mnemonic('Svc.CommandDispatcher')}.CMD_NO_OP"
+    fprime_test_api.send_and_assert_command(no_op)
+    before = fprime_test_api.await_telemetry("CommandsDispatched", timeout=10)
+    assert before is not None
+    fprime_test_api.send_and_assert_command(no_op)
+    fprime_test_api.assert_telemetry(
+        "CommandsDispatched",
+        value=predicates.greater_than(before.val_obj.val),
+        timeout=10,
     )
-    fprime_test_api.clear_histories()
-    fprime_test_api.assert_telemetry("CommandsDispatched", value=before + 1, timeout=10)

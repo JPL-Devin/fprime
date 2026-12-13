@@ -32,7 +32,7 @@ Create one JSON file in your deployment (typical location: `<MyDeployment>/test/
 }
 ```
 
-The full reference example is [TestDeploymentsProject/Ref/test/int/int_config.json](../../../TestDeploymentsProject/Ref/test/int/int_config.json) — copy it and replace the right-hand side with your instance names. Only include the components whose tests you intend to run. A few keys carry deployment-specific *values* rather than mnemonics: `Svc.PrmDb.filename` (the parameter database path the deployment loads) and `Svc.DpCatalog.producer.command` / `Svc.DpCatalog.producer.args` (a command, with its arguments, that writes one data product; the DpCatalog insertion test is skipped when the command is not configured). Keep these entries when you copy the file and set them for your deployment.
+The full reference example is [TestDeploymentsProject/Ref/test/int/int_config.json](../../../TestDeploymentsProject/Ref/test/int/int_config.json) — copy it and replace the right-hand side with your instance names. Only include the components whose tests you intend to run. A few keys carry deployment-specific *values* rather than mnemonics: `Svc.PrmDb.filename` (the parameter database path the deployment loads) and `Svc.DpCatalog.producer.command` / `Svc.DpCatalog.producer.args` (a command, with its arguments, that writes one data product; the DpCatalog insertion test is skipped when the command is not configured). Keep these entries when you copy the file and set them for your deployment. `flightDirectory` is the flight-side directory the file tests write to (default `/tmp`); set it when your deployment restricts file access, as Ref does with its working directory.
 
 ## Running the tests
 
@@ -59,13 +59,14 @@ The Ref deployment's CI job is the canonical reference — see [`.github/workflo
 - name: "Integration Tests"
   uses: nasa/fprime-actions/run-integration-tests@devel
   with:
-    test-working-directory: "TestDeploymentsProject/Ref/test/int"
+    gds-working-directory: "TestDeploymentsProject"
+    test-working-directory: "TestDeploymentsProject"
     binary: "build-artifacts/*/Ref/bin/Ref"
     gds-args: "--dictionary build-artifacts/*/Ref/dict/RefTopologyDictionary.json"
     pytest-args: "--deployment-config ${{ github.workspace }}/TestDeploymentsProject/Ref/test/int/int_config.json"
 ```
 
-To also run the framework's reusable tests, pass extra paths via `pytest-args` to include the relevant `Svc/*/test/int/test_*.py` test files.
+No test path is passed: [`TestDeploymentsProject/pytest.ini`](../../../TestDeploymentsProject/pytest.ini) lists the framework folders as `testpaths` and collects every Python file under a `test/int` folder, so the job runs the Ref tests and all of the framework's reusable tests, including ones added later. Copy that file into your project and adjust the paths to do the same; tests for components your deployment does not map fail unless they skip themselves, so list only the folders you need.
 
 ## See also
 
