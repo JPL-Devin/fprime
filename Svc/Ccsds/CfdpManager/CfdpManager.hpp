@@ -480,7 +480,7 @@ class CfdpManager final : public CfdpManagerComponentBase {
     //! \return Path to directory where failed transfers are moved
     Fw::String getFailDirParam(U8 channelIndex);
 
-    //! Get the receive sandbox directory parameter for a channel
+    //! Get the receive sandbox directory for a channel: the rx_dir parameter, or DefaultRxDir when it is empty
     //!
     //! \param channelIndex [in] Index of the channel
     //! \return Directory that received-file destination paths must resolve inside; empty means unrestricted
@@ -563,6 +563,9 @@ class CfdpManager final : public CfdpManagerComponentBase {
 
     //! Telemetry array for all CFDP channels
     Cfdp::ChannelTelemetryArray m_channelTelemetry;
+
+    //! Receive directory used when a channel's rx_dir parameter is empty
+    const char* m_defaultRxDir = Cfdp::DefaultRxDir;
 
     //! Stored for cleanup
     FwEnumStoreType m_allocatorId = 0;

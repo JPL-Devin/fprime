@@ -469,7 +469,7 @@ class Engine {
     /**
      * @brief Validate and canonicalize a received destination path against the channel rx_dir
      *
-     * If the channel's `rx_dir` parameter is empty the path is accepted unchanged.
+     * If the channel's `rx_dir` parameter and `DefaultRxDir` are both empty the path is accepted unchanged.
      * Otherwise the path is resolved (relative paths are resolved against rx_dir,
      * `.`/`..` segments are collapsed textually; symlinks are not followed), must
      * remain inside rx_dir, and the canonical result must fit in MaxFilePathSize

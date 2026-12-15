@@ -715,7 +715,11 @@ Fw::String CfdpManager::getRxDirParam(U8 channelIndex) {
     ChannelArrayParams paramArray = paramGet_ChannelConfig(valid);
     FW_ASSERT(FW_PARAM_OK(valid), static_cast<FwAssertArgType>(valid.e));
 
-    return paramArray[channelIndex].get_rx_dir();
+    Fw::String rxDir = paramArray[channelIndex].get_rx_dir();
+    if (rxDir.length() == 0) {
+        rxDir = this->m_defaultRxDir;
+    }
+    return rxDir;
 }
 
 Keep::T CfdpManager::getRxKeepIncompleteParam(U8 channelIndex) {

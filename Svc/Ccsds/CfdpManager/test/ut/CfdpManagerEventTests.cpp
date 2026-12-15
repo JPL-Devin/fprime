@@ -440,6 +440,31 @@ void CfdpManagerTester::testRxDirPerChannel() {
     (void)Os::FileSystem::removeFile(dstFile);
 }
 
+void CfdpManagerTester::testDefaultRxDir() {
+    // An empty rx_dir parameter falls back to the build-time default; a non-empty one takes precedence
+    const Cfdp::TransactionSeq transactionSeq = 7006;
+    const char* defaultRxDir = "test/ut/output/rxdefault";
+    const char* rxDir = "test/ut/output/rxbox";
+    const char* dstFile = "/outside_default_rx_dir.bin";
+
+    (void)Os::FileSystem::createDirectory(defaultRxDir);
+    (void)Os::FileSystem::createDirectory(rxDir);
+    this->component.m_defaultRxDir = defaultRxDir;
+
+    // Parameter left at its empty default, as when the parameter file fails to load
+    this->sendMetadataPdu(TEST_CHANNEL_ID_0, TEST_GROUND_EID, this->component.getLocalEidParam(), transactionSeq, 100,
+                          "/ground/default_rx_dir.bin", dstFile, Cfdp::Class::CLASS_1, 0);
+    this->component.doDispatch();
+    ASSERT_EVENTS_RxDestPathRejected_SIZE(1);
+    ASSERT_EVENTS_RxDestPathRejected(0, TEST_CHANNEL_ID_0, TEST_GROUND_EID, transactionSeq, dstFile, defaultRxDir,
+                                     Cfdp::RxDestPathRejectReason::OUTSIDE_RX_DIR);
+    ASSERT_FALSE(Os::FileSystem::exists(dstFile));
+
+    this->setChannel0RxDir(rxDir);
+    EXPECT_STREQ(rxDir, this->component.getRxDirParam(TEST_CHANNEL_ID_0).toChar());
+    EXPECT_STREQ(defaultRxDir, this->component.getRxDirParam(TEST_CHANNEL_ID_1).toChar());
+}
+
 void CfdpManagerTester::testRxDestPathContained() {
     // With rx_dir set, a relative destination is resolved inside rx_dir and the transfer proceeds.
     const U8 channelId = 0;

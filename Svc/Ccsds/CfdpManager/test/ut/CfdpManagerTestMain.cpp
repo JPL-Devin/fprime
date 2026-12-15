@@ -1028,6 +1028,11 @@ TEST(Event, RxDirPerChannel) {
     tester.testRxDirPerChannel();
 }
 
+TEST(Event, DefaultRxDir) {
+    Svc::Ccsds::Cfdp::CfdpManagerTester tester;
+    tester.testDefaultRxDir();
+}
+
 TEST(Event, RxDirUnresolvable) {
     Svc::Ccsds::Cfdp::CfdpManagerTester tester;
     tester.testRxDirUnresolvable();

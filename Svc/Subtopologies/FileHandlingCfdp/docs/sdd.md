@@ -49,7 +49,9 @@ The **FileHandlingCfdp subtopology** packages CFDP-based file-transfer services 
 > CFDP file transfers via `cfdpManager` are not sandboxed
 > by default: ground-commanded transactions may read any path accessible to the process, and
 > received files are written wherever the incoming Metadata PDU says. Set the per-channel
-> `cfdpManager.ChannelConfig[n].rx_dir` parameter to confine received files to a directory
+> `cfdpManager.ChannelConfig[n].rx_dir` parameter to confine received files to a directory.
+> A parameter is lost if `prmDb` fails to load its file, so also set the `DefaultRxDir`
+> constant in `CfdpCfg.fpp`, which applies whenever `rx_dir` is empty
 > (see the CfdpManager SDD, *Security Considerations*).
 
 

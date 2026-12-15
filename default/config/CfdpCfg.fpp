@@ -11,6 +11,17 @@ module Svc {
 
             @ File path size used for CFDP file system operations
             constant MaxFilePathSize = 200
+
+            @ @brief Receive directory for a channel whose ChannelConfig rx_dir parameter is empty
+            @
+            @ @par Description:
+            @      Received files are confined to this directory when the rx_dir parameter is
+            @      empty, including when the parameter file failed to load. Empty leaves such
+            @      channels unrestricted.
+            @
+            @ @par Limits:
+            @      At most MaxFilePathSize characters.
+            constant DefaultRxDir = ""
             
             @ @brief Entity id size
             @
