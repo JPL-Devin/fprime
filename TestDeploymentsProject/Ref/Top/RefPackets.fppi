@@ -3,12 +3,7 @@ telemetry packets RefPackets {
   packet CDH id 1 group 1 {
     CdhCore.cmdDisp.CommandsDispatched
 
-    FileHandling.fileUplink.FilesReceived
-    FileHandling.fileUplink.FilesReceivedFailed
-    FileHandling.fileUplink.PacketsReceived
-    FileHandling.fileDownlink.FilesSent
-    FileHandling.fileDownlink.PacketsSent
-    FileHandling.fileManager.CommandsExecuted
+    FileHandlingCfdp.fileManager.CommandsExecuted
 
     cmdSeq.CS_LoadCommands
     cmdSeq.CS_CancelCommands
@@ -36,9 +31,7 @@ telemetry packets RefPackets {
     CdhCore.cmdDisp.CommandsDropped
     CdhCore.events.EventsDropped
 
-    FileHandling.fileUplink.Warnings
-    FileHandling.fileDownlink.Warnings
-    FileHandling.fileManager.Errors
+    FileHandlingCfdp.fileManager.Errors
 
     cmdSeq.CS_Errors
     wasmSeq.SequencesFailed
@@ -288,6 +281,22 @@ telemetry packets RefPackets {
   #}
 
 } omit {
+    cfdpBufferManager.TotalBuffs
+    cfdpBufferManager.CurrBuffs
+    cfdpBufferManager.HiBuffs
+    cfdpBufferManager.NoBuffs
+    cfdpBufferManager.EmptyBuffs
+    FileHandlingCfdp.cfdpManager.ChannelTelemetry
+    FileHandlingCfdp.cfdpManager.PRM_LOCAL_EID
+    FileHandlingCfdp.cfdpManager.PRM_OUTGOING_FILE_CHUNK_SIZE
+    FileHandlingCfdp.cfdpManager.PRM_RX_CRC_CALC_BYTES_PER_CYCLE
+    FileHandlingCfdp.cfdpManager.PRM_POST_INACTIVITY_SEND_RETRIES
+    FileHandlingCfdp.cfdpManager.PRM_FILE_IN_DEFAULT_CHANNEL
+    FileHandlingCfdp.cfdpManager.PRM_FILE_IN_DEFAULT_DEST_ENTITY_ID
+    FileHandlingCfdp.cfdpManager.PRM_FILE_IN_DEFAULT_CLASS
+    FileHandlingCfdp.cfdpManager.PRM_FILE_IN_DEFAULT_KEEP
+    FileHandlingCfdp.cfdpManager.PRM_FILE_IN_DEFAULT_PRIORITY
+    FileHandlingCfdp.cfdpManager.PRM_CHANNEL_CONFIG
   CdhCore.cmdDisp.CommandErrors
   CdhCore.version.CustomVersion11
   CdhCore.version.CustomVersion12

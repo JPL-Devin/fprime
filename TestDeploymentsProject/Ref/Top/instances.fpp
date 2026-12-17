@@ -95,4 +95,26 @@ module Ref {
 
   instance comDriver: Drv.TcpClient base id 0x10025000
 
+  # CFDP PDUs get their own pool so that a file downlink cannot starve the communications stack. The pool is smaller
+  # than the ComQueue input queue (ComCcsdsConfig.QueueSizes.comQueue), which silently drops what does not fit, and
+  # than the CfdpManager input queue (FileHandlingCfdpConfig.QueueSizes.cfdpManager), which asserts when the returned
+  # buffers and the uplinked PDUs do not fit: a burst of PDUs is thus limited by the pool.
+  instance cfdpBufferManager: Svc.BufferManager base id 0x10026000 \
+  {
+    phase Fpp.ToCpp.Phases.configObjects """
+    Svc::BufferManager::BufferBins bins;
+    """
+
+    phase Fpp.ToCpp.Phases.configComponents """
+    memset(&ConfigObjects::Ref_cfdpBufferManager::bins, 0, sizeof(ConfigObjects::Ref_cfdpBufferManager::bins));
+    ConfigObjects::Ref_cfdpBufferManager::bins.bins[0].bufferSize = 1024;
+    ConfigObjects::Ref_cfdpBufferManager::bins.bins[0].numBuffers = 16;
+    Ref::cfdpBufferManager.setup(300, 0, ComCcsds::Allocation::memAllocator, ConfigObjects::Ref_cfdpBufferManager::bins);
+    """
+
+    phase Fpp.ToCpp.Phases.tearDownComponents """
+    Ref::cfdpBufferManager.cleanup();
+    """
+  }
+
 }

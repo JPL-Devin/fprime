@@ -60,9 +60,7 @@ void configureTopology() {
     cmdSeq.allocateBuffer(0, mallocator, 5 * 1024);
 
     // Restrict file access to the working directory (where PrmDb.dat lives)
-    FileHandling::fileUplink.configure(".");
-    FileHandling::fileDownlink.configure(".");
-    FileHandling::prmDb.configureSandbox(".");
+    FileHandlingCfdp::prmDb.configureSandbox(".");
 }
 
 // Public functions for use in main program are namespaced with deployment name Ref

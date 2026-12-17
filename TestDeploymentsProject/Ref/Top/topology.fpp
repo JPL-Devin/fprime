@@ -18,7 +18,7 @@ module Ref {
     # ----------------------------------------------------------------------
     instance CdhCore.Subtopology
     instance ComCcsds.Subtopology
-    instance FileHandling.Subtopology
+    instance FileHandlingCfdp.Subtopology
     instance DataProducts.Subtopology
     #instance DpCompression.Subtopology
 
@@ -41,6 +41,7 @@ module Ref {
     instance dpDemo
     instance linuxTimer
     instance comDriver
+    instance cfdpBufferManager
     instance cmdSeq
     instance wasmSeq
 
@@ -58,7 +59,7 @@ module Ref {
 
     health connections instance CdhCore.$health
 
-    param connections instance FileHandling.prmDb
+    param connections instance FileHandlingCfdp.prmDb
 
     time connections instance posixTime
 
@@ -82,7 +83,7 @@ module Ref {
       rateGroup1Comp.RateGroupMemberOut[0] -> SG1.schedIn
       rateGroup1Comp.RateGroupMemberOut[1] -> SG2.schedIn
       rateGroup1Comp.RateGroupMemberOut[2] -> CdhCore.Subtopology.tlmSendRun
-      rateGroup1Comp.RateGroupMemberOut[3] -> FileHandling.Subtopology.fileDownlinkRun
+      rateGroup1Comp.RateGroupMemberOut[3] -> FileHandlingCfdp.cfdpManager.run1Hz
       rateGroup1Comp.RateGroupMemberOut[4] -> systemResources.run
       rateGroup1Comp.RateGroupMemberOut[5] -> ComCcsds.Subtopology.comQueueRun
       rateGroup1Comp.RateGroupMemberOut[6] -> CdhCore.Subtopology.cmdDispRun
@@ -95,7 +96,7 @@ module Ref {
       rateGroup2Comp.RateGroupMemberOut[2] -> SG4.schedIn
       rateGroup2Comp.RateGroupMemberOut[3] -> dpDemo.run
       #connection to FileManager listing feature command for sequencing
-      rateGroup2Comp.RateGroupMemberOut[4] -> FileHandling.Subtopology.fileManagerSchedIn
+      rateGroup2Comp.RateGroupMemberOut[4] -> FileHandlingCfdp.fileManager.schedIn
       rateGroup2Comp.RateGroupMemberOut[5] -> wasmSeq.checkTimers
       rateGroup2Comp.RateGroupMemberOut[6] -> wasmSeq.writeTelemetry
 
@@ -143,7 +144,7 @@ module Ref {
       DataProducts.Subtopology.productResponseOut -> dpDemo.productRecvIn
 
       wasmSeq.getTlmChan -> CdhCore.tlmSend.TlmGet
-      wasmSeq.getParam ->   FileHandling.prmDb.getPrm
+      wasmSeq.getParam ->   FileHandlingCfdp.prmDb.getPrm
     }
 
     connections ComCcsds_CdhCore {
@@ -160,19 +161,23 @@ module Ref {
       CdhCore.Subtopology.seqCmdStatus       -> wasmSeq.cmdResponseIn
     }
 
-    connections ComCcsds_FileHandling {
-      # File Downlink <-> ComQueue
-      FileHandling.Subtopology.fileDownlinkBufferSendOut -> ComCcsds.Subtopology.bufferQueueIn[ComCcsds.Ports_ComBufferQueue.FILE]
-      ComCcsds.Subtopology.bufferReturnOut[ComCcsds.Ports_ComBufferQueue.FILE] -> FileHandling.Subtopology.fileDownlinkBufferReturn
+    connections ComCcsds_FileHandlingCfdp {
+      # CfdpManager <-> ComQueue (PDU downlink)
+      FileHandlingCfdp.cfdpManager.dataOut[0] -> ComCcsds.Subtopology.bufferQueueIn[ComCcsds.Ports_ComBufferQueue.FILE]
+      ComCcsds.Subtopology.bufferReturnOut[ComCcsds.Ports_ComBufferQueue.FILE] -> FileHandlingCfdp.cfdpManager.dataReturnIn[0]
 
-      # Router <-> FileUplink
-      ComCcsds.Subtopology.fileUplinkOut                    -> FileHandling.Subtopology.fileUplinkBufferSendIn
-      FileHandling.Subtopology.fileUplinkBufferSendOut     -> ComCcsds.Subtopology.fileUplinkReturnIn
+      # Router <-> CfdpManager (PDU uplink)
+      ComCcsds.Subtopology.fileUplinkOut -> FileHandlingCfdp.cfdpManager.dataIn[0]
+      FileHandlingCfdp.cfdpManager.dataInReturn[0] -> ComCcsds.Subtopology.fileUplinkReturnIn
+
+      # PDU buffer allocation
+      FileHandlingCfdp.cfdpManager.bufferAllocate[0] -> cfdpBufferManager.bufferGetCallee
+      FileHandlingCfdp.cfdpManager.bufferDeallocate[0] -> cfdpBufferManager.bufferSendIn
     }
 
-    connections FileHandling_DataProducts {
-      DataProducts.Subtopology.dpCatFileOut              -> FileHandling.Subtopology.fileDownlinkSendFile
-      FileHandling.Subtopology.fileDownlinkFileComplete  -> DataProducts.Subtopology.dpCatFileDone
+    connections FileHandlingCfdp_DataProducts {
+      DataProducts.Subtopology.dpCatFileOut -> FileHandlingCfdp.cfdpManager.fileIn
+      FileHandlingCfdp.cfdpManager.fileDoneOut -> DataProducts.Subtopology.dpCatFileDone
 
       #DataProducts.Subtopology.dpWriterProcOut[0] -> DpCompression.Subtopology.dpCompressProcIn
     }
