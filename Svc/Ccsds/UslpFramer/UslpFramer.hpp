@@ -69,7 +69,7 @@ class UslpFramer final : public UslpFramerComponentBase {
     //! By default, the UslpFramer uses the spacecraft ID set in the config/ComCfg.fpp file, VCID 0 and MAP ID 0.
     //! Must be called before the first frame is produced.
     //!
-    //! \param vcId Virtual Channel ID (6 bits, per CCSDS 732.1-B-3 4.1.2.4)
+    //! \param vcId Virtual Channel ID (0 to 62, per CCSDS 732.1-B-3 4.1.2.4; 63 is reserved for Only Idle Data frames)
     //! \param spacecraftId Spacecraft ID (16 bits, per CCSDS 732.1-B-3 4.1.2.2.3)
     //! \param mapId Multiplexer Access Point ID (4 bits, per CCSDS 732.1-B-3 4.1.2.5)
     void configure(U8 vcId, U16 spacecraftId, U8 mapId);

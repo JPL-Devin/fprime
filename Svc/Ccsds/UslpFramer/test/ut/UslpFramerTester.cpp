@@ -93,7 +93,10 @@ void UslpFramerTester ::testIdleFillGaps() {
 }
 
 void UslpFramerTester ::testConfigureInvalidArgs() {
-    // Virtual Channel ID is 6 bits and MAP ID is 4 bits
+    // Largest valid VCID (62) and 4-bit MAP ID are accepted
+    this->component.configure(0x3E, ComCfg::SpacecraftId, 0xF);
+    // VCID 63 is reserved for Only Idle Data frames
+    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0x3F, ComCfg::SpacecraftId, 0), "UslpFramer.cpp");
     ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0x40, ComCfg::SpacecraftId, 0), "UslpFramer.cpp");
     ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0, ComCfg::SpacecraftId, 0x10), "UslpFramer.cpp");
 }

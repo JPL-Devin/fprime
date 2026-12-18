@@ -24,8 +24,9 @@ UslpFramer ::UslpFramer(const char* const compName)
 UslpFramer ::~UslpFramer() {}
 
 void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
-    // Virtual Channel ID is 6 bits (per CCSDS 732.1-B-3 Section 4.1.2.4)
-    FW_ASSERT(vcId <= (USLPHeaderSubfields::virtualChannelIdMask >> USLPHeaderSubfields::virtualChannelIdOffset),
+    // Virtual Channel ID is 6 bits (per CCSDS 732.1-B-3 Section 4.1.2.4). The all-ones value (63) is reserved
+    // for Only Idle Data Transfer Frames (Section 4.1.4.1.7) and cannot carry user data
+    FW_ASSERT(vcId < (USLPHeaderSubfields::virtualChannelIdMask >> USLPHeaderSubfields::virtualChannelIdOffset),
               static_cast<FwAssertArgType>(vcId));
     // MAP ID is 4 bits (per CCSDS 732.1-B-3 Section 4.1.2.5)
     FW_ASSERT(mapId <= (USLPHeaderSubfields::mapIdMask >> USLPHeaderSubfields::mapIdOffset),

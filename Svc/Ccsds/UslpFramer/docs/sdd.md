@@ -61,7 +61,7 @@ For each frame generated, the `Svc::Ccsds::UslpFramer` will populate the USLP Tr
 | Transfer Frame Version Number | 0b1100 | As per protocol 4.1.2.2.2 |
 | Spacecraft ID | `ComCfg::SpacecraftId` by default, or set via `configure()` | 16 bits (4.1.2.2.3) |
 | Source-or-Destination Identifier | 0 (source) | Downlink frames originate at the spacecraft (4.1.2.3) |
-| Virtual Channel ID | Set via `configure()` | 6 bits (4.1.2.4) |
+| Virtual Channel ID | Set via `configure()` | 6 bits (4.1.2.4). 0 to 62: VCID 63 is reserved for Only Idle Data frames (4.1.4.1.7) and is rejected by `configure()` |
 | MAP ID | Set via `configure()` | 4 bits (4.1.2.5) |
 | End of Frame Primary Header Flag | 0 | Non-truncated frames only (4.1.2.6) |
 | Frame Length | `ComCfg::UslpFrameFixedSize - 1` | Total frame octets minus 1 (4.1.2.7) |
@@ -94,7 +94,7 @@ For each frame generated, the `Svc::Ccsds::UslpFramer` will populate the USLP Tr
 | SVC-Ccsds-USLP-FRAMER-005 | The UslpFramer shall return ownership of the input buffer via the `dataReturnOut` port after the framing process is complete. | Unit Test |
 | SVC-Ccsds-USLP-FRAMER-006 | The UslpFramer shall accept returned frame buffers (previously sent via `dataOut`) through the `dataReturnIn` port for reuse. | Unit Test |
 | SVC-Ccsds-USLP-FRAMER-007 | The UslpFramer shall receive communication status from downstream components via the `comStatusIn` port and pass it through to `comStatusOut`, per the [Framer Status Protocol](../../../../docs/reference/communication-adapter-interface.md#framer-status-protocol). | Unit Test, Integration Test |
-| SVC-Ccsds-USLP-FRAMER-008 | The UslpFramer shall be configurable with a Virtual Channel ID (6 bits) and MAP ID (4 bits). | Inspection, Unit Test |
+| SVC-Ccsds-USLP-FRAMER-008 | The UslpFramer shall be configurable with a Virtual Channel ID (0 to 62) and MAP ID (4 bits). | Inspection, Unit Test |
 | SVC-Ccsds-USLP-FRAMER-009 | The UslpFramer shall correctly populate all mandatory fields of the USLP Transfer Frame Primary Header. | Unit Test, Inspection |
 | SVC-Ccsds-USLP-FRAMER-010 | The UslpFramer shall maintain a 4-octet Virtual Channel Frame Count, incremented for each frame. | Unit Test |
 | SVC-Ccsds-USLP-FRAMER-011 | The UslpFramer shall complete the fixed-length Transfer Frame Data Zone with an Encapsulation Idle Packet per CCSDS 732.1-B-3 4.1.4.3.4 and CCSDS 133.1-B-3 4.1.3.2. | Unit Test |
