@@ -65,9 +65,9 @@ For each frame generated, the `Svc::Ccsds::UslpFramer` will populate the USLP Tr
 | MAP ID | Set via `configure()` | 4 bits (4.1.2.5) |
 | End of Frame Primary Header Flag | 0 | Non-truncated frames only (4.1.2.6) |
 | Frame Length | `ComCfg::UslpFrameFixedSize - 1` | Total frame octets minus 1 (4.1.2.7) |
-| Bypass/Sequence Control Flag | 1 (Expedited) | No COP sequence control (4.1.2.8) |
-| Protocol Control Command Flag | 0 | User data (4.1.2.9) |
-| Spares | 00 | (4.1.2.10) |
+| Bypass/Sequence Control Flag | 1 (Expedited) | No COP sequence control (4.1.2.8.1) |
+| Protocol Control Command Flag | 0 | User data (4.1.2.8.2) |
+| Spares | 00 | (4.1.2.9) |
 | OCF Flag | 0 | Unsupported (4.1.2.10) |
 | VCF Count Length | 4 | 4-octet VCF Count field (4.1.2.11) |
 | VCF Count | Incremented for each frame | Managed internally. One UslpFramer instance keeps count for a single Virtual Channel. |
