@@ -108,6 +108,8 @@ class ComQueueTester : public ComQueueGTestBase {
 
     void testDropOldestWithContext();
 
+    void testLegacyMalformedDescriptor();
+
     void testAsyncIngressDropWithContext();
 
     void testFIFOMode();
@@ -162,6 +164,9 @@ class ComQueueTester : public ComQueueGTestBase {
 
     //! Record which bufferReturnOut port returned the last buffer
     void from_bufferReturnOut_handler(FwIndexType portNum, Fw::Buffer& fwBuffer) override;
+
+    //! Write a packet descriptor at the front of the data
+    static void writeDescriptor(U8* data, FwPacketDescriptorType descriptor);
 
     //! Build a frame context whose fields all differ from their defaults
     static ComCfg::FrameContext makeContext(U16 seed);

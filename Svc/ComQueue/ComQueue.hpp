@@ -30,10 +30,10 @@ class ComQueue final : public ComQueueComponentBase {
     enum BufferState { OWNED, UNOWNED };
 
   public:
-    //!< Count of Fw::Com input ports and thus Fw::Com queues
+    //!< Count of com queues, each fed by comPacketQueueIn[N] and comPacketQueueWithContextIn[N]
     static const FwIndexType COM_PORT_COUNT = ComQueueComponentBase::NUM_COMPACKETQUEUEIN_INPUT_PORTS;
 
-    //!< Count of Fw::Buffer input ports and thus Fw::Buffer queues
+    //!< Count of buffer queues, each fed by bufferQueueIn[N] and bufferQueueWithContextIn[N]
     static const FwIndexType BUFFER_PORT_COUNT = ComQueueComponentBase::NUM_BUFFERQUEUEIN_INPUT_PORTS;
 
     static_assert(ComQueueComponentBase::NUM_COMPACKETQUEUEWITHCONTEXTIN_INPUT_PORTS == COM_PORT_COUNT,
@@ -42,7 +42,7 @@ class ComQueue final : public ComQueueComponentBase {
                   "Legacy and context-aware buffer port arrays must be the same size");
     static_assert((COM_PORT_COUNT + BUFFER_PORT_COUNT) <= std::numeric_limits<FwIndexType>::max(),
                   "FwIndexType not large enough to hold com and buffer ports");
-    //!< Total count of input buffer ports and thus total queues
+    //!< Total count of queues
     static const FwIndexType TOTAL_PORT_COUNT = COM_PORT_COUNT + BUFFER_PORT_COUNT;
 
     /**
@@ -338,16 +338,16 @@ class ComQueue final : public ComQueueComponentBase {
 
     //! Enqueues an Fw::ComBuffer received on either com port array
     //!
-    void queueComBuffer(FwIndexType portNum,                 //!< Com port the message arrived on
-                        const Fw::ComBuffer& data,           //!< Packet data
-                        const ComCfg::FrameContext& context  //!< Frame context to store with the data
+    void enqueueFromComPort(FwIndexType portNum,                 //!< Com port the message arrived on
+                            const Fw::ComBuffer& data,           //!< Packet data
+                            const ComCfg::FrameContext& context  //!< Frame context to store with the data
     );
 
     //! Enqueues an Fw::Buffer received on either buffer port array, returning it to its sender when rejected
     //!
-    void queueBuffer(FwIndexType portNum,                 //!< Buffer port the message arrived on
-                     Fw::Buffer& buffer,                  //!< Buffer containing packet data
-                     const ComCfg::FrameContext& context  //!< Frame context to store with the data
+    void enqueueFromBufferPort(FwIndexType portNum,                 //!< Buffer port the message arrived on
+                               Fw::Buffer& buffer,                  //!< Buffer containing packet data
+                               const ComCfg::FrameContext& context  //!< Frame context to store with the data
     );
 
     //! Counts an Fw::ComBuffer rejected by the async input queue

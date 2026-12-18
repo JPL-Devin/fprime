@@ -284,7 +284,7 @@ module ComCcsdsSdls {
         port bufferQueueIn    = ComCcsds.comQueue.bufferQueueIn
 
         @ Input port array for queueing Fw::Buffers along with a ComCfg.FrameContext
-        port bufferQueueWithContextIn    = ComCcsds.comQueue.bufferQueueWithContextIn
+        port bufferQueueWithContextIn = ComCcsds.comQueue.bufferQueueWithContextIn
 
         @ Output port array returning ownership of Fw::Buffers to their original sender after dequeuing
         port bufferReturnOut  = ComCcsds.comQueue.bufferReturnOut

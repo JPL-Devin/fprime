@@ -135,6 +135,12 @@ TEST(OverflowModes, DropOldestWithContext) {
     tester.testDropOldestWithContext();
 }
 
+TEST(OffNominal, LegacyMalformedDescriptor) {
+    COMMENT("Legacy ports assert on data without a valid packet descriptor when the message is received.");
+    Svc::ComQueueTester tester;
+    tester.testLegacyMalformedDescriptor();
+}
+
 TEST(Nominal, OverflowWithContext) {
     REQUIREMENT("SVC-COMQUEUE-010");
     Svc::ComQueueTester tester;

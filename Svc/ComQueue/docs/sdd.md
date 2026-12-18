@@ -153,8 +153,8 @@ and an allocator of `Fw::MemAllocator`. The `configure` method foes the followin
 The `bufferQueueIn` port handler receives an `Fw::Buffer` data type and a port number. 
 It does the following:
 
-1. Ensures that the port number is between zero and the value of the buffer size 
-2. Builds a `ComCfg.FrameContext` whose APID is read from the `FwPacketDescriptorType` at the front of the data
+1. Builds a `ComCfg.FrameContext` whose APID is read from the `FwPacketDescriptorType` at the front of the data
+2. Ensures that the port number is between zero and the value of the buffer size 
 3. Enqueue the buffer and its context onto the `m_queues` instance 
 4. Returns a warning if `m_queues` is full
 
@@ -165,8 +165,8 @@ is added to the queue.
 The `comPacketQueueIn` port handler receives an `Fw::ComBuffer` data type and a port number. 
 It does the following:
 
-1. Ensures that the port number is between zero and the value of the com buffer size
-2. Builds a `ComCfg.FrameContext` whose APID is read from the `FwPacketDescriptorType` at the front of the data
+1. Builds a `ComCfg.FrameContext` whose APID is read from the `FwPacketDescriptorType` at the front of the data
+2. Ensures that the port number is between zero and the value of the com buffer size
 3. Enqueue the com buffer and its context onto the `m_queues` instance
 4. Returns a warning if `m_queues` is full
 

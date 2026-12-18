@@ -195,7 +195,7 @@ module ComFprime {
         @ Input port array for queueing Fw::Buffers along with a ComCfg.FrameContext.
         @ The F´ protocol frame carries no APID field: data queued here must still
         @ begin with a packet descriptor matching context.apid for the ground to route it.
-        port bufferQueueWithContextIn    = comQueue.bufferQueueWithContextIn
+        port bufferQueueWithContextIn = comQueue.bufferQueueWithContextIn
 
         @ Output port array returning ownership of Fw::Buffers to their original sender after dequeuing
         port bufferReturnOut  = comQueue.bufferReturnOut

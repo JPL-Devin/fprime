@@ -243,25 +243,25 @@ void ComQueue::SET_QUEUE_PRIORITY_cmdHandler(FwOpcodeType opCode,
 void ComQueue::comPacketQueueIn_handler(const FwIndexType portNum, Fw::ComBuffer& data, U32 context) {
     // Legacy port: the APID is carried as the packet descriptor at the front of the data
     const ComCfg::FrameContext frameContext = ComQueue::contextFromDescriptor(data.getBuffAddr(), data.getSize());
-    this->queueComBuffer(portNum, data, frameContext);
+    this->enqueueFromComPort(portNum, data, frameContext);
 }
 
 void ComQueue::comPacketQueueWithContextIn_handler(FwIndexType portNum,
                                                    Fw::ComBuffer& data,
                                                    const ComCfg::FrameContext& context) {
-    this->queueComBuffer(portNum, data, context);
+    this->enqueueFromComPort(portNum, data, context);
 }
 
 void ComQueue::bufferQueueIn_handler(const FwIndexType portNum, Fw::Buffer& fwBuffer) {
     // Legacy port: the APID is carried as the packet descriptor at the front of the data
     const ComCfg::FrameContext frameContext = ComQueue::contextFromDescriptor(fwBuffer.getData(), fwBuffer.getSize());
-    this->queueBuffer(portNum, fwBuffer, frameContext);
+    this->enqueueFromBufferPort(portNum, fwBuffer, frameContext);
 }
 
 void ComQueue::bufferQueueWithContextIn_handler(FwIndexType portNum,
                                                 Fw::Buffer& data,
                                                 const ComCfg::FrameContext& context) {
-    this->queueBuffer(portNum, data, context);
+    this->enqueueFromBufferPort(portNum, data, context);
 }
 
 void ComQueue::comStatusIn_handler(const FwIndexType portNum, Fw::Success& condition) {
@@ -406,25 +406,6 @@ void ComQueue::bufferQueueWithContextIn_overflowHook(FwIndexType portNum,
     this->returnDroppedIngressBuffer(portNum, data);
 }
 
-void ComQueue::queueComBuffer(FwIndexType portNum, const Fw::ComBuffer& data, const ComCfg::FrameContext& context) {
-    // Ensure that the port number is consistent with the expectation
-    FW_ASSERT(portNum >= 0 && portNum < COM_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
-    // A rejected Fw::ComBuffer has no ownership to return, and enqueue already counts and reports the drop
-    (void)this->enqueue(portNum, data, context);
-}
-
-void ComQueue::queueBuffer(FwIndexType portNum, Fw::Buffer& buffer, const ComCfg::FrameContext& context) {
-    // Ensure that the port number is consistent with the expectation
-    FW_ASSERT(portNum >= 0 && portNum < BUFFER_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
-    FW_ASSERT(std::numeric_limits<FwIndexType>::max() - COM_PORT_COUNT > portNum);
-    const FwIndexType queueNum = static_cast<FwIndexType>(portNum + COM_PORT_COUNT);
-    FW_ASSERT(queueNum < TOTAL_PORT_COUNT);
-    const bool success = this->enqueue(queueNum, buffer, context);
-    if (!success) {
-        this->bufferReturnOut_out(portNum, buffer);
-    }
-}
-
 void ComQueue::countComIngressDrop(FwIndexType portNum) {
     FW_ASSERT(portNum >= 0 && portNum < COM_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
     (void)this->m_comIngressDrops[portNum].fetch_add(1, std::memory_order_relaxed);
@@ -439,6 +420,25 @@ void ComQueue::returnDroppedIngressBuffer(FwIndexType portNum, Fw::Buffer& buffe
 // ----------------------------------------------------------------------
 // Private helper methods
 // ----------------------------------------------------------------------
+
+void ComQueue::enqueueFromComPort(FwIndexType portNum, const Fw::ComBuffer& data, const ComCfg::FrameContext& context) {
+    // Ensure that the port number is consistent with the expectation
+    FW_ASSERT(portNum >= 0 && portNum < COM_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
+    // A rejected Fw::ComBuffer has no ownership to return, and enqueue already counts and reports the drop
+    (void)this->enqueue(portNum, data, context);
+}
+
+void ComQueue::enqueueFromBufferPort(FwIndexType portNum, Fw::Buffer& buffer, const ComCfg::FrameContext& context) {
+    // Ensure that the port number is consistent with the expectation
+    FW_ASSERT(portNum >= 0 && portNum < BUFFER_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
+    FW_ASSERT(std::numeric_limits<FwIndexType>::max() - COM_PORT_COUNT > portNum);
+    const FwIndexType queueNum = static_cast<FwIndexType>(portNum + COM_PORT_COUNT);
+    FW_ASSERT(queueNum < TOTAL_PORT_COUNT);
+    const bool success = this->enqueue(queueNum, buffer, context);
+    if (!success) {
+        this->bufferReturnOut_out(portNum, buffer);
+    }
+}
 
 bool ComQueue::enqueue(const FwIndexType queueNum, const Fw::ComBuffer& data, const ComCfg::FrameContext& context) {
     // Enqueue the given message onto the matching queue. When no space is available then emit the queue overflow event,

@@ -796,10 +796,7 @@ void ComQueueTester ::testReadyFirst() {
 void ComQueueTester ::testContextData() {
     // Legacy ports read the APID from the leading packet descriptor (big-endian FwPacketDescriptorType)
     U8 data[BUFFER_LENGTH] = BUFFER_DATA;
-    const FwPacketDescriptorType descriptor = static_cast<FwPacketDescriptorType>(ComCfg::Apid::FW_PACKET_FILE);
-    for (FwSizeType i = 0; i < sizeof(descriptor); i++) {
-        data[i] = static_cast<U8>(descriptor >> (8 * (sizeof(descriptor) - 1 - i)));
-    }
+    writeDescriptor(data, static_cast<FwPacketDescriptorType>(ComCfg::Apid::FW_PACKET_FILE));
     Fw::ComBuffer comBuffer(&data[0], sizeof(data));
     Fw::Buffer buffer(&data[0], sizeof(data));
     configure();
@@ -825,6 +822,56 @@ void ComQueueTester ::testContextData() {
         ASSERT_EQ(emittedContext.get_apid(), ComCfg::Apid::FW_PACKET_FILE);
     }
     clearFromPortHistory();
+    component.cleanup();
+}
+
+void ComQueueTester ::writeDescriptor(U8* data, FwPacketDescriptorType descriptor) {
+    // Big-endian, independent of the configured width of FwPacketDescriptorType
+    for (FwSizeType i = 0; i < sizeof(descriptor); i++) {
+        data[i] = static_cast<U8>(descriptor >> (8 * (sizeof(descriptor) - 1 - i)));
+    }
+}
+
+void ComQueueTester ::testLegacyMalformedDescriptor() {
+    // Legacy ports read the descriptor when the message is received, including for a disabled queue
+    ComQueue::QueueConfigurationTable configurationTable;
+    for (FwIndexType i = 0; i < ComQueue::TOTAL_PORT_COUNT; i++) {
+        configurationTable.entries[i].priority = i;
+        configurationTable.entries[i].depth = (i == 0) ? 0 : 2;
+    }
+    component.configure(configurationTable, 0, mallocAllocator);
+
+    U8 shortData[1] = {0};
+    Fw::ComBuffer shortCom(&shortData[0], sizeof(shortData));
+    Fw::Buffer shortBuffer(&shortData[0], sizeof(shortData));
+    U8 invalidData[BUFFER_LENGTH] = BUFFER_DATA;
+    writeDescriptor(invalidData, 0x7F7F);  // not a ComCfg::Apid value
+    Fw::ComBuffer invalidCom(&invalidData[0], sizeof(invalidData));
+
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_comPacketQueueIn(0, shortCom, 0);  // disabled queue
+            dispatchAll();
+        },
+        "ComQueue.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_comPacketQueueIn(1, shortCom, 0);
+            dispatchAll();
+        },
+        "ComQueue.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_bufferQueueIn(0, shortBuffer);
+            dispatchAll();
+        },
+        "ComQueue.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_comPacketQueueIn(1, invalidCom, 0);
+            dispatchAll();
+        },
+        "Assert");
     component.cleanup();
 }
 
@@ -882,6 +929,7 @@ void ComQueueTester ::testQueueMixedLegacyAndContext() {
     // Legacy and context-aware ports with the same index feed the same queue: entries keep their
     // order and each keeps its own context
     U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    writeDescriptor(data, static_cast<FwPacketDescriptorType>(ComCfg::Apid::FW_PACKET_LOG));
     Fw::ComBuffer comBuffer(&data[0], sizeof(data));
     Fw::Buffer buffer(&data[0], sizeof(data));
     configure();
@@ -891,7 +939,7 @@ void ComQueueTester ::testQueueMixedLegacyAndContext() {
     const ComCfg::FrameContext first = makeContext(1);
     const ComCfg::FrameContext third = makeContext(3);
     ComCfg::FrameContext legacy;
-    legacy.set_apid(ComCfg::Apid::FW_PACKET_COMMAND);  // descriptor at the front of BUFFER_DATA
+    legacy.set_apid(ComCfg::Apid::FW_PACKET_LOG);
 
     // Com queue: context-aware, legacy, context-aware
     invoke_to_comPacketQueueWithContextIn(comPort, comBuffer, first);
