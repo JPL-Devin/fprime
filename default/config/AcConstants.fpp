@@ -33,10 +33,10 @@ constant HealthPingPorts = 25
 @ Used for broadcasting completed file downlinks
 constant FileDownCompletePorts = 1
 
-@ Used for number of Fw::Com type ports supported by Svc::ComQueue
+@ Number of com queues in Svc::ComQueue (size of comPacketQueueIn and comPacketQueueWithContextIn)
 constant ComQueueComPorts = 2
 
-@ Used for number of Fw::Buffer type ports supported by Svc::ComQueue
+@ Number of buffer queues in Svc::ComQueue (size of bufferQueueIn, bufferQueueWithContextIn and bufferReturnOut)
 constant ComQueueBufferPorts = 1
 
 @ Used for maximum number of connected buffer repeater consumers

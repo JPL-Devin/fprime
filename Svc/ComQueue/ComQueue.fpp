@@ -22,9 +22,10 @@ module Svc {
 
     @ Component used to queue buffer types
     active component ComQueue {
-#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
-#General ports
-#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+
+      # ----------------------------------------------------------------------
+      # General ports
+      # ----------------------------------------------------------------------
 
       @ Port for emitting data ready to be sent
       output port dataOut: Svc.ComDataWithContext
@@ -73,9 +74,9 @@ module Svc {
       @ Internal port that performs the run work on the component thread
       internal port runInternal hook
 
-#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
-#Special ports
-#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+      # ----------------------------------------------------------------------
+      # Special ports
+      # ----------------------------------------------------------------------
 
       @ Command receive port
       command recv port CmdDisp

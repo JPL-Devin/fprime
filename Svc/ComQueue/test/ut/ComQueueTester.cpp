@@ -841,11 +841,13 @@ ComCfg::FrameContext ComQueueTester ::makeContext(U16 seed) {
     context.set_pvn(ComCfg::Pvn::ENCAPSULATION_PACKET_PROTOCOL);
     context.set_sendNow(true);
     context.set_saIndex(static_cast<U16>(3 + seed));
+    context.set_firstHeaderPointer(static_cast<U16>(5 + seed));
     return context;
 }
 
 void ComQueueTester ::testQueueSendWithContext() {
-    U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    // One byte cannot hold a packet descriptor: the context-aware ports must not read one
+    U8 data[1] = {0xFF};
     Fw::ComBuffer comBuffer(&data[0], sizeof(data));
     Fw::Buffer buffer(&data[0], sizeof(data));
     configure();
@@ -928,6 +930,9 @@ void ComQueueTester ::testQueueMixedLegacyAndContext() {
     sendCmd_FLUSH_QUEUE(0, 0, QueueType::BUFFER_QUEUE, bufferPort);
     dispatchAll();
     ASSERT_from_bufferReturnOut_SIZE(2);
+    ASSERT_from_bufferReturnOut(0, buffer);
+    ASSERT_from_bufferReturnOut(1, buffer);
+    ASSERT_EQ(this->m_lastBufferReturnPort, bufferPort);
     ASSERT_from_dataOut_SIZE(0);
 
     clearFromPortHistory();
@@ -1000,6 +1005,24 @@ void ComQueueTester ::testDropOldestWithContext() {
     emitOneAndCheck(0, comBuffer.getBuffAddr(), comBuffer.getSize());
     ComCfg::FrameContext expected = newer;
     expected.set_comQueueIndex(0);
+    ASSERT_EQ(this->fromPortHistory_dataOut->at(0).context, expected);
+
+    // Same on the last buffer queue: the older buffer is returned to its sender
+    clearHistory();
+    Fw::Buffer buffer(&data[0], sizeof(data));
+    const FwIndexType bufferPort = ComQueue::BUFFER_PORT_COUNT - 1;
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, older);
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, newer);
+    dispatchAll();
+    ASSERT_EVENTS_QueueOverflow_SIZE(1);
+    ASSERT_EVENTS_QueueOverflow(0, QueueType::BUFFER_QUEUE, bufferPort);
+    ASSERT_from_bufferReturnOut_SIZE(1);
+    ASSERT_from_bufferReturnOut(0, buffer);
+    ASSERT_EQ(this->m_lastBufferReturnPort, bufferPort);
+
+    emitOneAndCheck(0, buffer.getData(), buffer.getSize());
+    expected = newer;
+    expected.set_comQueueIndex(bufferPort + ComQueue::COM_PORT_COUNT);
     ASSERT_EQ(this->fromPortHistory_dataOut->at(0).context, expected);
 
     clearFromPortHistory();

@@ -113,10 +113,10 @@ Notes:
 
 ### Add a queue input port
 
-`Svc.ComQueue` has a configurable number of `Fw::Com` and `Fw::Buffer` input ports, set by the `ComQueueComPorts` and `ComQueueBufferPorts` constants in `config/AcConstants.fpp`. Override this file in your project configuration and increment the relevant constant, e.g.:
+`Svc.ComQueue` has a configurable number of com and buffer queues, set by the `ComQueueComPorts` and `ComQueueBufferPorts` constants in `config/AcConstants.fpp`. Override this file in your project configuration and increment the relevant constant, e.g.:
 
 ```fpp
-@ Used for number of Fw::Buffer type ports supported by Svc::ComQueue
+@ Number of buffer queues in Svc::ComQueue (size of bufferQueueIn, bufferQueueWithContextIn and bufferReturnOut)
 constant ComQueueBufferPorts = 2
 ```
 

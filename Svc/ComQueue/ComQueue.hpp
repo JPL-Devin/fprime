@@ -330,10 +330,24 @@ class ComQueue final : public ComQueueComponentBase {
 
     //! Builds a frame context whose APID is peeked from the packet descriptor at the front of the data
     //!
-    //! Asserts when the data is shorter than a packet descriptor
+    //! Asserts when the data is shorter than a packet descriptor or the descriptor is not a ComCfg::Apid value
     //!
     static ComCfg::FrameContext contextFromDescriptor(U8* data,        //!< Pointer to the packet data, only read
                                                       FwSizeType size  //!< Size of the packet data
+    );
+
+    //! Enqueues an Fw::ComBuffer received on either com port array
+    //!
+    void queueComBuffer(FwIndexType portNum,                 //!< Com port the message arrived on
+                        const Fw::ComBuffer& data,           //!< Packet data
+                        const ComCfg::FrameContext& context  //!< Frame context to store with the data
+    );
+
+    //! Enqueues an Fw::Buffer received on either buffer port array, returning it to its sender when rejected
+    //!
+    void queueBuffer(FwIndexType portNum,                 //!< Buffer port the message arrived on
+                     Fw::Buffer& buffer,                  //!< Buffer containing packet data
+                     const ComCfg::FrameContext& context  //!< Frame context to store with the data
     );
 
     //! Counts an Fw::ComBuffer rejected by the async input queue
