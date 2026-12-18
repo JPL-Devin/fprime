@@ -34,7 +34,6 @@ WasmSequencerTester ::WasmSequencerTester(bool autoConfigure)
       lastSerialOutSize(0),
       seqStartOutCount(0),
       lastSeqStartFilename(""),
-      lastSeqStartArgs(),
       seqDoneOutCount(0),
       lastSeqDoneResponse(Fw::CmdResponse::OK),
       component("WasmSequencer") {
@@ -105,8 +104,24 @@ void WasmSequencerTester ::removeFile(const char* name) {
     (void)Os::FileSystem::removeFile(name);
 }
 
+void WasmSequencerTester ::setBothIdBases(FwIdType idBase) {
+    this->component.setIdBase(idBase);
+    this->setIdBase(idBase);
+}
+
+void WasmSequencerTester ::assertBaseIdGlobal(I64 expected, U32 cmdSeq, U32 eventIndex, U32 responseIndex) {
+    this->sendCmd_GLOBAL_GET(0, cmdSeq, Fw::CmdStringArg(""), Fw::CmdStringArg("g_base_id"));
+    this->dispatchAll();
+
+    ASSERT_EVENTS_GlobalValueI64_SIZE(eventIndex + 1);
+    ASSERT_EVENTS_GlobalValueI64(eventIndex, "", "g_base_id", expected);
+    ASSERT_EVENTS_GlobalGetFailed_SIZE(0);
+    // The component replies with the global opcode, its ID base included.
+    ASSERT_CMD_RESPONSE(responseIndex, OPCODE_GLOBAL_GET + this->getIdBase(), cmdSeq, Fw::CmdResponse::OK);
+}
+
 void WasmSequencerTester ::flushTelemetry() {
-    // The writeTelemetry port is an async scheduler tick; drive it and dispatch so the
+    // The writeTelemetry port delegates to an internal message; drive it and dispatch so the
     // handler runs and every tlmWrite_* lands in the tester history.
     this->clearTlm();
     this->invoke_to_writeTelemetry(0, 0);
@@ -141,8 +156,7 @@ void WasmSequencerTester ::unsetupSerialInQueue(FwIndexType portNum) {
     queue.~CircularBuffer();
     new (&queue) Types::CircularBuffer();
     if (buffer != nullptr) {
-        this->m_allocator.deallocate(static_cast<FwIndexType>(this->component.m_config.heapPages) + 3 + portNum,
-                                     buffer);
+        this->m_allocator.deallocate(WasmSequencer::serialInMemId(portNum), buffer);
     }
 }
 
@@ -179,18 +193,6 @@ void WasmSequencerTester ::disconnectSeqDoneOut(FwIndexType portNum) {
     port.~OutputCmdResponsePort();
     new (&port) Fw::OutputCmdResponsePort();
     port.init();
-}
-
-Svc::SeqArgs WasmSequencerTester ::makeSeqArgs(const U8* bytes, FwSizeType size) {
-    Svc::SeqArgs args;
-    Svc::SeqArgs::Type_of_buffer buffer = {};
-    FW_ASSERT(size <= sizeof buffer, static_cast<FwAssertArgType>(size));
-    for (FwSizeType i = 0; i < size; i++) {
-        buffer[i] = bytes[i];
-    }
-    args.set_size(size);
-    args.set_buffer(buffer);
-    return args;
 }
 
 // ----------------------------------------------------------------------
@@ -296,7 +298,6 @@ void WasmSequencerTester ::from_seqStartOut_handler(FwIndexType portNum,
                                                     const Svc::SeqArgs& args) {
     this->seqStartOutCount++;
     this->lastSeqStartFilename = filename;
-    this->lastSeqStartArgs = args;
 }
 
 void WasmSequencerTester ::from_seqDoneOut_handler(FwIndexType portNum,

@@ -11,7 +11,6 @@
 #include "Fw/Types/LinearBufferTemplate.hpp"
 #include "Fw/Types/Serializable.hpp"
 #include "Fw/Types/SuccessEnumAc.hpp"
-#include "Os/Mutex.hpp"
 #include "Svc/Seq/BlockStateEnumAc.hpp"
 #include "Svc/Seq/SeqArgsSerializableAc.hpp"
 #include "Svc/WasmSequencer/WasmSequencer_CommandRequestSerializableAc.hpp"
@@ -22,6 +21,7 @@
 #include "Svc/WasmSequencer/WasmSequencer_SignalSourceEnumAc.hpp"
 #include "Svc/WasmSequencer/fprime_spacewasm/include/fprime_spacewasm.h"
 #include "Svc/WasmSequencer/spacewasm_include/spacewasm.h"
+#include "config/CommandDispatcherImplCfg.hpp"
 #include "config/FwAssertArgTypeAliasAc.h"
 #include "config/FwIndexTypeAliasAc.h"
 #include "config/FwSizeTypeAliasAc.h"
@@ -54,7 +54,10 @@ WasmSequencer ::WasmSequencer(const char* const compName)
       m_heapPoisoned(false),
       m_guestPool(nullptr),
       m_guestPoolOffset(0),
+      m_decoderControlFrames(nullptr),
+      m_decoderOperands(nullptr),
       m_wasm(nullptr),
+      m_guest_allocator(nullptr),
       m_hasExecutingContext(false),
       m_pendingTimer(),
       m_hasPendingTimer(false),
@@ -64,6 +67,7 @@ WasmSequencer ::WasmSequencer(const char* const compName)
       m_invokeStatus(SPACEWASM_OK),
       m_pendingPause(false),
       m_cancelRequested(false),
+      m_writeTelemetryQueued(false),
       m_sequencesStarted(0) {}
 
 void WasmSequencer ::configure(const Config& cfg, Fw::MemAllocator& mallocator) {
@@ -87,15 +91,14 @@ void WasmSequencer ::configure(const Config& cfg, Fw::MemAllocator& mallocator) 
         // Allocate the heap page list
         {
             FwSizeType actualSize = sizeof(U8*) * this->m_config.heapPages;
-            auto ptr = mallocator.checkedAllocate(0, actualSize);
+            auto ptr = mallocator.checkedAllocate(MEM_ID_HEAP_PAGE_LIST, actualSize);
             this->m_heapPages = reinterpret_cast<U8**>(ptr);
         }
 
         // Allocate each heap page
         for (FwSizeType i = 0; i < this->m_config.heapPages; i++) {
             auto actualSize = Svc::WasmSequencerConfig::SPACEWASM_PAGE_SIZE;
-            auto ptr =
-                mallocator.checkedAllocate(static_cast<FwIndexType>(i) + 1, actualSize, SPACEWASM_MEMORY_ALIGNMENT);
+            auto ptr = mallocator.checkedAllocate(heapPageMemId(i), actualSize, SPACEWASM_MEMORY_ALIGNMENT);
             this->m_heapPages[i] = reinterpret_cast<U8*>(ptr);
         }
         this->m_heapPagesUsed = 0;
@@ -104,8 +107,7 @@ void WasmSequencer ::configure(const Config& cfg, Fw::MemAllocator& mallocator) 
     // Allocate the guest memory pool
     {
         auto actualSize = this->m_config.guestMemorySize;
-        auto ptr = mallocator.checkedAllocate(static_cast<FwIndexType>(this->m_config.heapPages) + 1, actualSize,
-                                              SPACEWASM_MEMORY_ALIGNMENT);
+        auto ptr = mallocator.checkedAllocate(MEM_ID_GUEST_POOL, actualSize, SPACEWASM_MEMORY_ALIGNMENT);
         this->m_guestPoolOffset = 0;
         this->m_guestPool = reinterpret_cast<U8*>(ptr);
     }
@@ -113,7 +115,7 @@ void WasmSequencer ::configure(const Config& cfg, Fw::MemAllocator& mallocator) 
     // Allocate the serialOut buffer
     if (this->m_config.serialOutMax > 0) {
         auto actualSize = this->m_config.serialOutMax;
-        auto ptr = mallocator.checkedAllocate(static_cast<FwIndexType>(this->m_config.heapPages) + 2, actualSize);
+        auto ptr = mallocator.checkedAllocate(MEM_ID_SERIAL_OUT, actualSize);
         this->m_serialOutBuffer.setExtBuffer(reinterpret_cast<U8*>(ptr), actualSize);
     }
 
@@ -123,16 +125,40 @@ void WasmSequencer ::configure(const Config& cfg, Fw::MemAllocator& mallocator) 
         for (FwIndexType i = 0; i < NUM_SERIALIN_INPUT_PORTS; i++) {
             if (this->m_config.serialIn[i].size > 0) {
                 auto actualSize = this->m_config.serialIn[i].size;
-                auto ptr =
-                    mallocator.checkedAllocate(static_cast<FwIndexType>(this->m_config.heapPages) + 3 + i, actualSize);
+                auto ptr = mallocator.checkedAllocate(serialInMemId(i), actualSize);
                 this->m_serialInQueue[i].setup(reinterpret_cast<U8*>(ptr), actualSize);
             }
         }
     }
 
+    // Allocate the module-load validator scratch storage
+    {
+        // Every function body needs one control frame, so zero frames could never load a module
+        FW_ASSERT(this->m_config.maxDecoderControlFrames > 0);
+        FwSizeType controlFramesSize = sizeof(spacewasm_control_frame_t) * this->m_config.maxDecoderControlFrames;
+        auto controlFramesPtr = mallocator.checkedAllocate(MEM_ID_DECODER_CONTROL_FRAMES, controlFramesSize,
+                                                           alignof(spacewasm_control_frame_t));
+        this->m_decoderControlFrames = static_cast<spacewasm_control_frame_t*>(controlFramesPtr);
+
+        FW_ASSERT(this->m_config.maxDecoderOperands > 0);
+        FwSizeType actualSize = sizeof(spacewasm_operand_t) * this->m_config.maxDecoderOperands;
+        auto ptr = mallocator.checkedAllocate(MEM_ID_DECODER_OPERANDS, actualSize, alignof(spacewasm_operand_t));
+        this->m_decoderOperands = static_cast<spacewasm_operand_t*>(ptr);
+    }
+
     // Allocate the initial store
     this->m_allocator = &mallocator;
     this->createStore();
+}
+
+FwEnumStoreType WasmSequencer ::serialInMemId(FwIndexType portNum) {
+    FW_ASSERT(portNum >= 0 && portNum < NUM_SERIALIN_INPUT_PORTS, static_cast<FwAssertArgType>(portNum));
+    return static_cast<FwEnumStoreType>(MEM_ID_SERIAL_IN_BASE + portNum);
+}
+
+FwEnumStoreType WasmSequencer ::heapPageMemId(FwSizeType page) {
+    FW_ASSERT(page < Svc::WasmSequencerConfig::SPACEWASM_MAX_PAGES, static_cast<FwAssertArgType>(page));
+    return static_cast<FwEnumStoreType>(MEM_ID_HEAP_PAGE_BASE + page);
 }
 
 void WasmSequencer ::deinit() {
@@ -143,30 +169,38 @@ void WasmSequencer ::deinit() {
     if (this->m_allocator != nullptr) {
         // Deallocate each heap page
         for (FwSizeType i = 0; i < this->m_config.heapPages; i++) {
-            this->m_allocator->deallocate(static_cast<FwIndexType>(i) + 1, this->m_heapPages[i]);
+            this->m_allocator->deallocate(heapPageMemId(i), this->m_heapPages[i]);
             this->m_heapPages[i] = nullptr;
         }
 
         // Deallocate the heap page pool
-        this->m_allocator->deallocate(0, this->m_heapPages);
+        this->m_allocator->deallocate(MEM_ID_HEAP_PAGE_LIST, this->m_heapPages);
 
         // Deallocate the guest memory pool
         if (this->m_guestPool != nullptr) {
-            this->m_allocator->deallocate(static_cast<FwIndexType>(this->m_config.heapPages) + 1, this->m_guestPool);
+            this->m_allocator->deallocate(MEM_ID_GUEST_POOL, this->m_guestPool);
         }
 
         // Deallocate the serialOut buffer
         if (this->m_serialOutBuffer.getBuffAddr() != nullptr) {
-            this->m_allocator->deallocate(static_cast<FwIndexType>(this->m_config.heapPages) + 2,
-                                          this->m_serialOutBuffer.getBuffAddr());
+            this->m_allocator->deallocate(MEM_ID_SERIAL_OUT, this->m_serialOutBuffer.getBuffAddr());
         }
 
         // Deallocate the serialIn queues
         for (FwIndexType i = 0; i < NUM_SERIALIN_INPUT_PORTS; i++) {
             if (this->m_serialInQueue[i].get_capacity() > 0) {
-                this->m_allocator->deallocate(static_cast<FwIndexType>(this->m_config.heapPages) + 3 + i,
-                                              this->m_serialInQueue[i].get_buffer());
+                this->m_allocator->deallocate(serialInMemId(i), this->m_serialInQueue[i].get_buffer());
             }
+        }
+
+        // Deallocate the module-load validator scratch storage
+        if (this->m_decoderControlFrames != nullptr) {
+            this->m_allocator->deallocate(MEM_ID_DECODER_CONTROL_FRAMES, this->m_decoderControlFrames);
+            this->m_decoderControlFrames = nullptr;
+        }
+        if (this->m_decoderOperands != nullptr) {
+            this->m_allocator->deallocate(MEM_ID_DECODER_OPERANDS, this->m_decoderOperands);
+            this->m_decoderOperands = nullptr;
         }
     }
 
@@ -201,16 +235,18 @@ void WasmSequencer ::cmdResponseIn_handler(FwIndexType portNum,
     // The CmdDisp echoes back the context we sent, not a real cmdSeq. We packed
     // our cmdUid into that context (see makeCmdUid); rename for clarity.
     const U32 cmdUid = cmdSeq;
-    const U16 sequenceIndex = static_cast<U16>((cmdUid & 0xFFFF0000) >> 16);
-    const U16 cmdIndex = static_cast<U16>(cmdUid & 0xFFFF);
-    const U16 currentSequenceIndex = static_cast<U16>(this->m_sequencesStarted & 0xFFFF);
-    const U16 currentCmdIndex = static_cast<U16>(this->m_tlm.commandsDispatched & 0xFFFF);
+    const U16 sequenceIndex =
+        static_cast<U16>((cmdUid & SeqCmdUid::SEQUENCE_INDEX_MASK) >> SeqCmdUid::SEQUENCE_INDEX_SHIFT);
+    const U16 cmdIndex = static_cast<U16>(cmdUid & SeqCmdUid::INDEX_MASK);
+    const U16 currentSequenceIndex = static_cast<U16>(this->m_sequencesStarted & SeqCmdUid::INDEX_MASK);
+    const U16 currentCmdIndex = static_cast<U16>(this->m_tlm.commandsDispatched & SeqCmdUid::INDEX_MASK);
 
     // If the response is from a previous execution window, treat it as a nominal
     // late reply (e.g. a command that returned after a CANCEL) and just report it
     // without failing the current sequence.
     if (sequenceIndex != currentSequenceIndex) {
-        this->log_WARNING_LO_CmdResponseFromOldSequence(opCode, response, sequenceIndex, currentSequenceIndex);
+        this->log_WARNING_LO_CmdResponseFromOldSequence(CmdDispatcherCfg::getEventOpcode(opCode), response,
+                                                        sequenceIndex, currentSequenceIndex);
         return;
     }
 
@@ -226,22 +262,47 @@ void WasmSequencer ::cmdResponseIn_handler(FwIndexType portNum,
     // Awaiting a command response, but was it for this exact dispatch instance, or
     // an earlier one in this sequence with the same opcode?
     if (cmdIndex != currentCmdIndex) {
-        this->log_WARNING_HI_WrongCmdResponseIndex(opCode, response, cmdIndex, currentCmdIndex);
+        this->log_WARNING_HI_WrongCmdResponseIndex(CmdDispatcherCfg::getEventOpcode(opCode), response, cmdIndex,
+                                                   currentCmdIndex);
         this->interpreter_sendSignal_hostResponseUnexpected(WasmSequencer_HostFunction::COMMAND);
         return;
     }
 
+    // The engine is still paused on the guest's `cmd` call, so its call stack names
+    // the source line that sent this command. The command events carry only the PCs:
+    // `depth` is deliberately dropped, and a stack deeper than BACKTRACE_DEPTH keeps
+    // its innermost frames
+    WasmSequencer_PcBacktrace pcs;
+    U32 depth = 0;
+    const bool haveBacktrace = this->readBacktrace(pcs, depth);
+    FW_ASSERT(haveBacktrace);
+
     this->m_pendingHostFunction.clear();
 
-    // Track commands that came back with a non-OK response.
-    if (response != Fw::CmdResponse::OK) {
+    if (response == Fw::CmdResponse::OK) {
+        this->log_ACTIVITY_LO_CommandComplete(CmdDispatcherCfg::getEventOpcode(opCode), pcs);
+    } else {
+        // Track commands that came back with a non-OK response.
         this->m_tlm.commandsFailed++;
+        this->log_WARNING_HI_CommandError(CmdDispatcherCfg::getEventOpcode(opCode), response, pcs);
     }
 
     this->interpreter_sendSignal_hostResumeI32(static_cast<I32>(response.e));
 }
 
 void WasmSequencer ::writeTelemetry_handler(FwIndexType portNum, U32 context) {
+    bool expected = false;
+    if (this->m_writeTelemetryQueued.compare_exchange_strong(expected, true)) {
+        this->writeTelemetryInternal_internalInterfaceInvoke();
+    }
+}
+
+void WasmSequencer ::writeTelemetryInternal_overflowHook() {
+    this->m_writeTelemetryQueued = false;
+}
+
+void WasmSequencer ::writeTelemetryInternal_internalInterfaceHandler() {
+    this->m_writeTelemetryQueued = false;
     FW_ASSERT(this->m_wasm != nullptr);
 
     auto now = this->getTime();
@@ -263,7 +324,7 @@ void WasmSequencer ::seqRunIn_handler(FwIndexType portNum, const Fw::StringBase&
     Fw::String runModuleName = "";
 
     this->controller_sendSignal_run(Svc::WasmSequencer_LoadRequest(
-        filename, runModuleName, args,
+        filename, runModuleName,
         Svc::WasmSequencer_RequestContext(WasmSequencer_SignalSource::PORT_RUN, WasmSequencer_CommandRequest(0, 0),
                                           BlockState::NO_BLOCK,
                                           /* moduleIdx */ 0  // placeholder, gets filled in after load
@@ -303,14 +364,16 @@ void WasmSequencer ::serialIn_handler(FwIndexType portNum, Fw::LinearBufferBase&
 
     // Total framed size; <= capacity by the assertions above, so it cannot overflow.
     const FwSizeType frameSize = headerSize + payloadSize;
+    const FwSizeType maxDrops = capacity / headerSize;
 
     // Check if we _can_ push the data to the queue
     if (frameSize > queue.get_free_size()) {
         // The queue is full and cannot push this data
         switch (fullFullBehavior) {
             case SerialInQueueFullBehavior::DROP_OLDEST:
-                // Drop oldest messages until this one fits.
-                while (frameSize > queue.get_free_size()) {
+                // Drop oldest messages until this one fits. Each drop frees at least a header,
+                // so the queue is empty after at most capacity / headerSize drops.
+                for (FwSizeType drops = 0; (drops < maxDrops) && (frameSize > queue.get_free_size()); drops++) {
                     U32 nextMsgSize;
                     auto status = queue.peek(nextMsgSize);
                     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, portNum, status);
@@ -324,6 +387,8 @@ void WasmSequencer ::serialIn_handler(FwIndexType portNum, Fw::LinearBufferBase&
 
                     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, portNum, status);
                 }
+                FW_ASSERT(frameSize <= queue.get_free_size(), portNum, static_cast<FwAssertArgType>(frameSize),
+                          static_cast<FwAssertArgType>(queue.get_free_size()));
 
                 // Now it fits, fall through to push the data to the queue
                 break;
@@ -335,6 +400,8 @@ void WasmSequencer ::serialIn_handler(FwIndexType portNum, Fw::LinearBufferBase&
                 FW_ASSERT(false, portNum, static_cast<FwAssertArgType>(frameSize),
                           static_cast<FwAssertArgType>(queue.get_free_size()), static_cast<FwAssertArgType>(capacity));
                 break;
+            default:
+                FW_ASSERT(false, static_cast<FwAssertArgType>(fullFullBehavior));
         }
     }
 
@@ -361,13 +428,12 @@ void WasmSequencer ::serialIn_handler(FwIndexType portNum, Fw::LinearBufferBase&
 void WasmSequencer ::RUN_cmdHandler(FwOpcodeType opCode,
                                     U32 cmdSeq,
                                     const Fw::CmdStringArg& fileName,
-                                    const Svc::BlockState& block,
-                                    const SeqArgs& seqArgs) {
+                                    const Svc::BlockState& block) {
     FW_ASSERT(this->m_wasm != nullptr);
 
     Fw::String runModuleName = "";
     this->controller_sendSignal_run(Svc::WasmSequencer_LoadRequest(
-        fileName, runModuleName, seqArgs,
+        fileName, runModuleName,
         Svc::WasmSequencer_RequestContext(WasmSequencer_SignalSource::COMMAND_RUN,
                                           WasmSequencer_CommandRequest(opCode, cmdSeq), block,
                                           /* moduleIdx */ 0  // placeholder, gets filled in after load
@@ -400,7 +466,7 @@ void WasmSequencer ::LOAD_cmdHandler(FwOpcodeType opCode,
     FW_ASSERT(this->m_wasm != nullptr);
 
     this->controller_sendSignal_load(Svc::WasmSequencer_LoadRequest(
-        fileName, name, Svc::SeqArgs(),
+        fileName, name,
         Svc::WasmSequencer_RequestContext(WasmSequencer_SignalSource::COMMAND_LOAD,
                                           WasmSequencer_CommandRequest(opCode, cmdSeq), Svc::BlockState::BLOCK,
                                           /* moduleIdx */ 0  // placeholder, gets filled in after load
@@ -410,16 +476,14 @@ void WasmSequencer ::LOAD_cmdHandler(FwOpcodeType opCode,
 void WasmSequencer ::INVOKE_cmdHandler(FwOpcodeType opCode,
                                        U32 cmdSeq,
                                        const Fw::CmdStringArg& module,
-                                       const Svc::BlockState& block,
-                                       const Svc::SeqArgs& seqArgs) {
+                                       const Svc::BlockState& block) {
     FW_ASSERT(this->m_wasm != nullptr);
 
     this->controller_sendSignal_invoke(Svc::WasmSequencer_InvokeRequest(
-        module, seqArgs,
-        Svc::WasmSequencer_RequestContext(WasmSequencer_SignalSource::COMMAND_INVOKE,
-                                          WasmSequencer_CommandRequest(opCode, cmdSeq), block,
-                                          /* moduleIdx */ 0  // placeholder, gets filled in after invoke
-                                          )));
+        module, Svc::WasmSequencer_RequestContext(WasmSequencer_SignalSource::COMMAND_INVOKE,
+                                                  WasmSequencer_CommandRequest(opCode, cmdSeq), block,
+                                                  /* moduleIdx */ 0  // placeholder, gets filled in after invoke
+                                                  )));
 }
 
 void WasmSequencer ::CANCEL_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) {

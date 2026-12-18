@@ -20,10 +20,14 @@
 
 namespace Svc {
 
+// The cycle-started flag is stored from the cycle caller's thread, which may be interrupt context;
+// a std::atomic implemented with a hidden lock would not be safe there.
+static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "std::atomic<bool> must be lock-free for the cycle-started flag");
+
 ActiveRateGroup::ActiveRateGroup(const char* compName)
     : ActiveRateGroupComponentBase(compName),
       m_cycles(0),
-      m_maxTime(0),
+      m_maxTimeUsec(0),
       m_cycleStarted(false),
       m_numContexts(0),
       m_overrunThrottle(0),
@@ -64,7 +68,9 @@ void ActiveRateGroup::CycleIn_handler(FwIndexType portNum, Os::RawTime& cycleSta
 
     Os::RawTime endTime;
 
-    this->m_cycleStarted = false;
+    // Clear the flag set by this cycle's CycleIn_preMsgHook. A cycle message whose hook ran
+    // between the dequeue and this store is coalesced with this cycle: one slip per delay.
+    this->m_cycleStarted.store(false, std::memory_order_relaxed);
 
     // invoke any members of the rate group
     for (FwIndexType port = 0; port < this->m_numContexts; port++) {
@@ -80,22 +86,22 @@ void ActiveRateGroup::CycleIn_handler(FwIndexType portNum, Os::RawTime& cycleSta
     }
 
     // get rate group execution time
-    U32 cycleTime;
+    U32 cycleTimeUsec = 0;
     // Cast to void as the only possible error is overflow, which we can't handle other
-    // than capping cycleTime to max value of U32 (which is done in getDiffUsec anyways)
-    (void)endTime.getDiffUsec(cycleStart, cycleTime);
+    // than capping cycleTimeUsec to max value of U32 (which is done in getDiffUsec anyways)
+    (void)endTime.getDiffUsec(cycleStart, cycleTimeUsec);
 
     // check to see if the time has exceeded the previous maximum
-    if (cycleTime > this->m_maxTime) {
-        this->m_maxTime = cycleTime;
+    if (cycleTimeUsec > this->m_maxTimeUsec) {
+        this->m_maxTimeUsec = cycleTimeUsec;
     }
 
     // update cycle telemetry
-    this->tlmWrite_RgMaxTime(this->m_maxTime);
+    this->tlmWrite_RgMaxTime(this->m_maxTimeUsec);
 
     // check for cycle slip. That will happen if new cycle message has been received
     // which will cause flag will be set again.
-    if (this->m_cycleStarted) {
+    if (this->m_cycleStarted.load(std::memory_order_relaxed)) {
         this->m_cycleSlips++;
         if (this->m_overrunThrottle < ACTIVE_RATE_GROUP_OVERRUN_THROTTLE) {
             this->log_WARNING_HI_RateGroupCycleSlip(this->m_cycles);
@@ -115,7 +121,7 @@ void ActiveRateGroup::CycleIn_handler(FwIndexType portNum, Os::RawTime& cycleSta
 
 void ActiveRateGroup::CycleIn_preMsgHook(FwIndexType portNum, Os::RawTime& cycleStart) {
     // set flag to indicate cycle has started. Check in thread for overflow.
-    this->m_cycleStarted = true;
+    this->m_cycleStarted.store(true, std::memory_order_relaxed);
 }
 
 void ActiveRateGroup::PingIn_handler(FwIndexType portNum, U32 key) {

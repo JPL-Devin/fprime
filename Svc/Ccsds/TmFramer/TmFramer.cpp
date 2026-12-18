@@ -6,7 +6,6 @@
 
 #include "Svc/Ccsds/TmFramer/TmFramer.hpp"
 #include "Svc/Ccsds/Utils/CRC16.hpp"
-#include "Svc/Ccsds/Utils/IdlePacket.hpp"
 #include "config/FppConstantsAc.hpp"
 
 namespace Svc {
@@ -22,17 +21,22 @@ TmFramer ::TmFramer(const char* const compName)
 
 TmFramer ::~TmFramer() {}
 
+void TmFramer ::configure(U16 spacecraftId) {
+    FW_ASSERT(spacecraftId <= TMSubfields::spacecraftIdMask, static_cast<FwAssertArgType>(spacecraftId));
+    this->m_spacecraftId = spacecraftId;
+}
+
 // ----------------------------------------------------------------------
 // Handler implementations for typed input ports
 // ----------------------------------------------------------------------
 
 void TmFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {
-    FW_ASSERT(data.getSize() <= TmPayloadCapacity, static_cast<FwAssertArgType>(data.getSize()));
-    // The data must either fill the data field exactly or leave room for a minimum idle packet (4.2.2.5)
-    const FwSizeType residual = TmPayloadCapacity - data.getSize();
-    FW_ASSERT(residual == 0 || residual >= Utils::IdlePacket::MIN_SIZE, static_cast<FwAssertArgType>(residual));
+    // The data must fill the data field exactly: idle filling (Standard 4.2.2.5) is done upstream by Svc::ComAggregator
+    FW_ASSERT(data.getSize() == TmPayloadCapacity, static_cast<FwAssertArgType>(data.getSize()));
     FW_ASSERT(context.get_firstHeaderPointer() <= TMSubfields::fhpMask,
               static_cast<FwAssertArgType>(context.get_firstHeaderPointer()));
+    // A wider VCID does not fit the 3-bit field; the mask below would frame it on the wrong VC (Standard 4.1.2.3)
+    FW_ASSERT(context.get_vcId() <= TMSubfields::vcIdMask, static_cast<FwAssertArgType>(context.get_vcId()));
     FW_ASSERT(this->m_bufferState == BufferOwnershipState::OWNED, static_cast<FwAssertArgType>(this->m_bufferState));
 
     // -----------------------------------------------
@@ -41,8 +45,11 @@ void TmFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComC
     TMHeader header;
 
     // GVCID (Global Virtual Channel ID) (Standard 4.1.2.2 and 4.1.2.3)
-    U16 globalVcId = static_cast<U16>(context.get_vcId() << TMSubfields::virtualChannelIdOffset);
-    globalVcId |= static_cast<U16>(ComCfg::SpacecraftId << TMSubfields::spacecraftIdOffset);
+    // Each field is masked to its width so an out-of-range value cannot corrupt a neighboring field
+    U16 globalVcId =
+        static_cast<U16>((context.get_vcId() & TMSubfields::vcIdMask) << TMSubfields::virtualChannelIdOffset);
+    globalVcId = static_cast<U16>(
+        globalVcId | ((this->m_spacecraftId & TMSubfields::spacecraftIdMask) << TMSubfields::spacecraftIdOffset));
     globalVcId |= 0x0;  // Operational Control Field: Flag set to 0 (Standard 4.1.2.4)
 
     // Data Field Status (Standard 4.1.2.7):
@@ -73,12 +80,6 @@ void TmFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComC
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
     status = frameSerializer.serializeFrom(data.getData(), data.getSize(), Fw::Serialization::OMIT_LENGTH);
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
-
-    // As per TM Standard 4.2.2.5, fill the rest of the data field with an Idle Packet.
-    // A full data field (e.g. delivered by a spanning aggregator) requires no fill.
-    if (residual > 0) {
-        this->fill_with_idle_packet(frameSerializer);
-    }
 
     // -------------------------------------------------
     // Trailer (CRC)
@@ -113,19 +114,6 @@ void TmFramer ::dataReturnIn_handler(FwIndexType portNum,
     FW_ASSERT(frameBuffer.getData() >= &this->m_frameBuffer[0]);
     FW_ASSERT(frameBuffer.getData() < &this->m_frameBuffer[0] + sizeof(this->m_frameBuffer));
     this->m_bufferState = BufferOwnershipState::OWNED;
-}
-
-void TmFramer ::fill_with_idle_packet(Fw::SerialBufferBase& serializer) {
-    constexpr FwSizeType endIndex = ComCfg::TmFrameFixedSize - TMTrailer::SERIALIZED_SIZE;
-    const FwSizeType startIndex = serializer.getSize();
-    FW_ASSERT(startIndex <= endIndex, static_cast<FwAssertArgType>(startIndex));
-    const FwSizeType idlePacketSize = endIndex - startIndex;
-
-    FW_ASSERT(idlePacketSize >= Utils::IdlePacket::MIN_SIZE, static_cast<FwAssertArgType>(idlePacketSize));
-    FW_ASSERT(idlePacketSize <= ComCfg::TmFrameFixedSize, static_cast<FwAssertArgType>(idlePacketSize));
-
-    const Fw::SerializeStatus status = Utils::IdlePacket::serialize(serializer, idlePacketSize);
-    FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
 }
 }  // namespace Ccsds
 }  // namespace Svc

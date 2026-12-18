@@ -94,7 +94,8 @@ static spacewasm_hostcall_result_t hostFunctionTrampoline(struct spacewasm_calle
 void WasmSequencer ::hostFprimeV1(spacewasm_host_t* host) {
     spacewasm_status_t status;
     U32 module_idx;
-    status = spacewasm_add_host_module(host, "fprime_v1", 12, 0, &module_idx);
+    constexpr U32 HOST_FUNCTION_COUNT = 13;
+    status = spacewasm_add_host_module(host, "fprime_v1", HOST_FUNCTION_COUNT, 0, &module_idx);
     FW_ASSERT(status == SPACEWASM_OK, status);
 
     status = spacewasm_add_host_function(host, module_idx, "exit", "i", "",
@@ -144,6 +145,10 @@ void WasmSequencer ::hostFprimeV1(spacewasm_host_t* host) {
     status = spacewasm_add_host_function(host, module_idx, "serial_recv", "iiiii", "i",
                                          &hostFunctionTrampoline<&WasmSequencer::wasmSerialRecv>, this);
     FW_ASSERT(status == SPACEWASM_OK, status);
+
+    status = spacewasm_add_host_function(host, module_idx, "base_id", "", "I",
+                                         &hostFunctionTrampoline<&WasmSequencer::wasmBaseId>, this);
+    FW_ASSERT(status == SPACEWASM_OK, status);
 }
 
 spacewasm_hostcall_result_t WasmSequencer::wasmExit(spacewasm_caller_t* caller,
@@ -181,23 +186,20 @@ spacewasm_hostcall_result_t WasmSequencer::wasmPanic(spacewasm_caller_t* caller,
 spacewasm_hostcall_result_t WasmSequencer::wasmArgs(spacewasm_caller_t* caller,
                                                     const spacewasm_value_t* params,
                                                     size_t n_params,
-                                                    spacewasm_value_t*) {
+                                                    spacewasm_value_t* ret) {
     FW_ASSERT(!this->m_pendingHostFunction.isPending());
     FW_ASSERT(params != nullptr);
     FW_ASSERT(n_params == 2, static_cast<FwAssertArgType>(n_params));
 
     FW_ASSERT(params[0].tag == spacewasm_valtype_t::SPACEWASM_I32, params[0].tag);
     FW_ASSERT(params[1].tag == spacewasm_valtype_t::SPACEWASM_I32, params[1].tag);
+    FW_ASSERT(ret != nullptr);
 
-    const U32 ptr = static_cast<U32>(params[0].u.i32_);
-    const U32 size = static_cast<U32>(params[1].u.i32_);
+    // Deprecated: this sequencer does not pass arguments to a sequence
+    ret->tag = spacewasm_valtype_t::SPACEWASM_I32;
+    ret->u.i32_ = 0;
 
-    this->m_pendingHostFunction.kind = WasmSequencer_HostFunction::ARGS;
-    this->m_pendingHostFunction.caller = caller;
-    this->m_pendingHostFunction.u.args.ptr = ptr;
-    this->m_pendingHostFunction.u.args.len = size;
-
-    return SPACEWASM_PAUSE;
+    return SPACEWASM_CONTINUE_SOME;
 }
 
 spacewasm_hostcall_result_t WasmSequencer::wasmTime(spacewasm_caller_t* caller,
@@ -423,7 +425,7 @@ spacewasm_hostcall_result_t WasmSequencer::wasmRsleep(spacewasm_caller_t* caller
 
     // The seconds part of the duration must fit the U32 fields of Fw::Time; a
     // guest value large enough to overflow it would silently truncate. Reject it.
-    if ((us / 1000000u) > static_cast<U64>(std::numeric_limits<U32>::max())) {
+    if ((us / Fw::TimeConstants::USECONDS_PER_SECOND) > static_cast<U64>(std::numeric_limits<U32>::max())) {
         this->log_WARNING_HI_SleepDurationTooLarge(WasmSequencer_HostFunction::RSLEEP, us);
         return SPACEWASM_TRAP;
     }
@@ -448,7 +450,7 @@ spacewasm_hostcall_result_t WasmSequencer::wasmAsleep(spacewasm_caller_t* caller
 
     // The seconds part of the duration must fit the U32 fields of Fw::Time; a
     // guest value large enough to overflow it would silently truncate. Reject it.
-    if ((us / 1000000u) > static_cast<U64>(std::numeric_limits<U32>::max())) {
+    if ((us / Fw::TimeConstants::USECONDS_PER_SECOND) > static_cast<U64>(std::numeric_limits<U32>::max())) {
         this->log_WARNING_HI_SleepDurationTooLarge(WasmSequencer_HostFunction::ASLEEP, us);
         return SPACEWASM_TRAP;
     }
@@ -543,6 +545,19 @@ spacewasm_hostcall_result_t WasmSequencer::wasmSerialRecv(spacewasm_caller_t* ca
     this->m_pendingHostFunction.u.serialRecv.blockingType = static_cast<Svc::BlockState::T>(block_type);
 
     // Always pause the interpreter to allow the state machine to process this request
+    return SPACEWASM_PAUSE;
+}
+
+spacewasm_hostcall_result_t WasmSequencer ::wasmBaseId(spacewasm_caller_t* caller,
+                                                       const spacewasm_value_t* params,
+                                                       size_t n_params,
+                                                       spacewasm_value_t*) {
+    FW_ASSERT(!this->m_pendingHostFunction.isPending());
+    FW_ASSERT(n_params == 0, static_cast<FwAssertArgType>(n_params));
+
+    this->m_pendingHostFunction.kind = WasmSequencer_HostFunction::BASE_ID;
+    this->m_pendingHostFunction.caller = caller;
+
     return SPACEWASM_PAUSE;
 }
 

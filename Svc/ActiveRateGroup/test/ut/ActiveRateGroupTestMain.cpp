@@ -18,15 +18,18 @@
 #include <Svc/ActiveRateGroup/test/ut/ActiveRateGroupTester.hpp>
 
 #include <gtest/gtest.h>
+#include <Fw/Test/UnitTest.hpp>
+#include "STest/Random/Random.hpp"
 
 #if FW_OBJECT_REGISTRATION == 1
 static Fw::SimpleObjRegistry simpleReg;
 #endif
 
-void connectPorts(Svc::ActiveRateGroup& impl, Svc::ActiveRateGroupTester& tester) {
+void connectPorts(Svc::ActiveRateGroup& impl, Svc::ActiveRateGroupTester& tester, FwIndexType connectEvery = 1) {
     tester.connect_to_CycleIn(0, impl.get_CycleIn_InputPort(0));
 
-    for (FwIndexType portNum = 0; portNum < Svc::ActiveRateGroup::CONNECTION_COUNT_MAX; portNum++) {
+    for (FwIndexType portNum = 0; portNum < Svc::ActiveRateGroup::CONNECTION_COUNT_MAX;
+         portNum = static_cast<FwIndexType>(portNum + connectEvery)) {
         impl.set_RateGroupMemberOut_OutputPort(portNum, tester.get_from_RateGroupMemberOut(portNum));
     }
 
@@ -105,6 +108,50 @@ TEST(ActiveRateGroupTest, PingPort) {
 
     connectPorts(impl, tester);
     tester.runPingTest();
+}
+
+TEST(ActiveRateGroupTest, ConcurrentCycleSlip) {
+    Svc::ActiveRateGroup::ContextArray contexts;
+    for (FwIndexType i = 0; i < Svc::ActiveRateGroup::CONNECTION_COUNT_MAX; i++) {
+        contexts[static_cast<FwSizeType>(i)] = static_cast<U32>(i + 1);
+    }
+    Svc::ActiveRateGroup impl("ActiveRateGroup");
+    impl.configure(contexts);
+    Svc::ActiveRateGroupTester tester(impl);
+    tester.init();
+    impl.init(10, 0);
+    connectPorts(impl, tester);
+    tester.runConcurrentCycleSlip();
+}
+
+TEST(ActiveRateGroupRules, RandomAllConnected) {
+    COMMENT("Random dispatch of the Group rules against a shadow model, every member port connected");
+    REQUIREMENT("ARG-001");
+    REQUIREMENT("ARG-002");
+    REQUIREMENT("ARG-003");
+    REQUIREMENT("ARG-004");
+    STest::Random::seed();
+    Svc::ActiveRateGroup impl("ActiveRateGroup");
+    Svc::ActiveRateGroupTester tester(impl);
+    tester.init();
+    impl.init(Svc::ActiveRateGroupTester::RULES_QUEUE_DEPTH, 0);
+    connectPorts(impl, tester);
+    tester.runRandomRules(5000, 1);
+}
+
+TEST(ActiveRateGroupRules, RandomSparselyConnected) {
+    COMMENT("Random dispatch of the Group rules with only every third member port connected");
+    REQUIREMENT("ARG-001");
+    REQUIREMENT("ARG-002");
+    REQUIREMENT("ARG-003");
+    REQUIREMENT("ARG-004");
+    STest::Random::seed();
+    Svc::ActiveRateGroup impl("ActiveRateGroup");
+    Svc::ActiveRateGroupTester tester(impl);
+    tester.init();
+    impl.init(Svc::ActiveRateGroupTester::RULES_QUEUE_DEPTH, 0);
+    connectPorts(impl, tester, 3);
+    tester.runRandomRules(5000, 3);
 }
 
 int main(int argc, char* argv[]) {

@@ -26,7 +26,8 @@ CommandDispatcherImpl::CommandDispatcherImpl(const char* name)
       m_executeWhenSequenceTableFull(CmdDispatcherCfg::EXECUTE_WHEN_SEQUENCE_TABLE_FULL_DEFAULT),
       m_numCmdsDispatched(0),
       m_numCmdErrors(0),
-      m_numCmdsDropped(0) {}
+      m_numCmdsDropped(0),
+      m_runQueued(false) {}
 
 CommandDispatcherImpl::~CommandDispatcherImpl() {}
 
@@ -54,6 +55,9 @@ U32 CommandDispatcherImpl::allocateSequenceNumber() {
             }
             this->advanceSequenceNumber();
         }
+        // The scan passed every tracked key it could meet, so the number it stopped on is free
+        FW_ASSERT(this->m_sequenceTracker.find(this->m_seq, trackedCmd) != Fw::Success::SUCCESS,
+                  static_cast<FwAssertArgType>(this->m_seq));
     }
 
     const U32 sequenceNumber = this->m_seq;
@@ -129,11 +133,7 @@ void CommandDispatcherImpl::seqCmdBuff_handler(FwIndexType portNum, Fw::ComBuffe
 
         // register command in command tracker only if response port is connect
         if (portIsConnected) {
-            SequenceTrackerEntry pendingCmd;
-            pendingCmd.opCode = cmdPkt.getOpCode();
-            pendingCmd.context = context;
-            pendingCmd.callerPort = portNum;
-
+            const SequenceTrackerEntry pendingCmd = {cmdPkt.getOpCode(), context, portNum};
             pendingInsertStatus = this->m_sequenceTracker.insert(sequenceNumber, pendingCmd);
 
             // if sequence table is full, reject here unless configured to dispatch untracked
@@ -169,6 +169,18 @@ void CommandDispatcherImpl::seqCmdBuff_handler(FwIndexType portNum, Fw::ComBuffe
 }
 
 void CommandDispatcherImpl ::run_handler(FwIndexType portNum, U32 context) {
+    bool expected = false;
+    if (this->m_runQueued.compare_exchange_strong(expected, true)) {
+        this->runInternal_internalInterfaceInvoke();
+    }
+}
+
+void CommandDispatcherImpl ::runInternal_overflowHook() {
+    this->m_runQueued = false;
+}
+
+void CommandDispatcherImpl ::runInternal_internalInterfaceHandler() {
+    this->m_runQueued = false;
     this->tlmWrite_CommandsDropped(this->m_numCmdsDropped.load(std::memory_order_relaxed));
     this->tlmWrite_CommandErrors(this->m_numCmdErrors);
     this->tlmWrite_CommandsDispatched(this->m_numCmdsDispatched);
@@ -236,7 +248,7 @@ void CommandDispatcherImpl::seqCmdBuff_overflowHook(FwIndexType portNum, Fw::Com
 
     this->log_WARNING_HI_CommandDroppedQueueOverflow(CmdDispatcherCfg::getEventOpcode(opcode), context);
     // This hook runs on the caller's thread; the counter is atomic so no lock is needed
-    this->m_numCmdsDropped.fetch_add(1, std::memory_order_relaxed);
+    (void)this->m_numCmdsDropped.fetch_add(1, std::memory_order_relaxed);
 }
 
 }  // namespace Svc

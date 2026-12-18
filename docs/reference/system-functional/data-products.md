@@ -36,15 +36,17 @@ The Data Product Writer receives filled data product buffers and writes them to 
 
 The Data Product Catalog manages the inventory and downlink of stored data products. Upon command, it scans the data product directories and builds a catalog of available products. It then initiates downlink of the cataloged products, ordered by the priority stored in each product file and by generation time. Additional commands allow operators to:
 
-- Reprioritize data products for downlink
-- Delete data products from storage
+- Reprioritize one data product for downlink (`SET_DP_PRIORITY`); the change is kept in the state file if one is configured
+- Restrict a transmission to an inclusive priority range (`START_XMIT_CATALOG_WITH_PRIORITY`); products outside the range stay cataloged for a later pass
+- Delete one data product from storage (`DELETE_DP`): its file, its catalog entry and its state file record; the product being transmitted is refused
+- Reschedule one already-transmitted data product for downlink (`RETRANSMIT_DP`) at its header priority, for a product corrupted in transit or lost on the ground
 - Query the catalog status
 
 ### Configuration
 
 - Data product directories are project-specific and configured at deployment time.
 - Container IDs, priorities, and record definitions are specified in FPP models.
-- Processing types (e.g., compression) are configurable via a bit mask in the container header.
+- Processing types (e.g., compression) are configurable via a bit mask in the container header, and the Data Product Writer's processing override commands (`SET_PROC_OVERRIDE_STATE`, `ADD_PROC_OVERRIDE`, `REMOVE_PROC_OVERRIDE`, `SET_PROC_OVERRIDE_MASK`) can force processing types on or off for every product it writes.
 - User-configurable header data provides a fixed-size area for mission-specific metadata.
 
 ### Off Nominal

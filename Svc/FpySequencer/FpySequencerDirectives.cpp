@@ -67,51 +67,92 @@ Fw::Success FpySequencer::sendCmd(FwOpcodeType opcode, const U8* argBuf, FwSizeT
     // somewhere else in the file.
     // if we put this uid in the context we send to the cmdDisp, we will get it back when the cmd returns
     U32 cmdUid =
-        static_cast<U32>(((this->m_sequencesStarted & 0xFFFF) << 16) | (this->m_statementsDispatched & 0xFFFF));
+        static_cast<U32>(((this->m_sequencesStarted & SeqCmdUid::INDEX_MASK) << SeqCmdUid::SEQUENCE_INDEX_SHIFT) |
+                         (this->m_statementsDispatched & SeqCmdUid::INDEX_MASK));
 
     this->cmdOut_out(0, cmdBuf, cmdUid);
 
     return Fw::Success::SUCCESS;
 }
 
+// returns true if a directive can be executed. a directive is only ever dispatched in
+// RUNNING.DISPATCH_STATEMENT, after which the sequencer waits in RUNNING.AWAITING_STATEMENT_RESPONSE.
+// CANCEL and RUN are higher priority than directives, so a sequence can be cancelled while its directive is
+// still queued, and a new sequence can be started and dispatch its first statement before that directive is
+// serviced. neither of those directives may execute
+bool FpySequencer::checkDirectiveExpected(Fpy::DirectiveId directive, U64 sequenceIndex) {
+    if (this->sequencer_getState() != State::RUNNING_AWAITING_STATEMENT_RESPONSE) {
+        this->log_WARNING_LO_DirectiveWhileNotAwaiting(directive, static_cast<I32>(this->sequencer_getState()));
+        return false;
+    }
+    if (sequenceIndex != this->m_sequencesStarted) {
+        this->log_WARNING_LO_DirectiveFromOldSequence(directive, sequenceIndex, this->m_sequencesStarted);
+        return false;
+    }
+    return true;
+}
+
 //! Internal interface handler for directive_waitRel
-void FpySequencer::directive_waitRel_internalInterfaceHandler(const FpySequencer_WaitRelDirective& directive) {
+void FpySequencer::directive_waitRel_internalInterfaceHandler(const FpySequencer_WaitRelDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::WAIT_REL, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->waitRel_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::WAIT_REL, error);
 }
 
 //! Internal interface handler for directive_waitAbs
-void FpySequencer::directive_waitAbs_internalInterfaceHandler(const FpySequencer_WaitAbsDirective& directive) {
+void FpySequencer::directive_waitAbs_internalInterfaceHandler(const FpySequencer_WaitAbsDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::WAIT_ABS, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->waitAbs_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::WAIT_ABS, error);
 }
 
 //! Internal interface handler for directive_goto
-void FpySequencer::directive_goto_internalInterfaceHandler(const Svc::FpySequencer_GotoDirective& directive) {
+void FpySequencer::directive_goto_internalInterfaceHandler(const Svc::FpySequencer_GotoDirective& directive,
+                                                           U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::GOTO, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->goto_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::GOTO, error);
 }
 
 //! Internal interface handler for directive_if
-void FpySequencer::directive_if_internalInterfaceHandler(const Svc::FpySequencer_IfDirective& directive) {
+void FpySequencer::directive_if_internalInterfaceHandler(const Svc::FpySequencer_IfDirective& directive,
+                                                         U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::IF, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->if_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::IF, error);
 }
 
 //! Internal interface handler for directive_noOp
-void FpySequencer::directive_noOp_internalInterfaceHandler(const Svc::FpySequencer_NoOpDirective& directive) {
+void FpySequencer::directive_noOp_internalInterfaceHandler(const Svc::FpySequencer_NoOpDirective& directive,
+                                                           U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::NO_OP, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->noOp_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::NO_OP, error);
 }
 
 //! Internal interface handler for directive_pushTlmVal
-void FpySequencer::directive_pushTlmVal_internalInterfaceHandler(
-    const Svc::FpySequencer_PushTlmValDirective& directive) {
+void FpySequencer::directive_pushTlmVal_internalInterfaceHandler(const Svc::FpySequencer_PushTlmValDirective& directive,
+                                                                 U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PUSH_TLM_VAL, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->pushTlmVal_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PUSH_TLM_VAL, error);
@@ -119,42 +160,66 @@ void FpySequencer::directive_pushTlmVal_internalInterfaceHandler(
 
 //! Internal interface handler for directive_pushTlmValAndTime
 void FpySequencer::directive_pushTlmValAndTime_internalInterfaceHandler(
-    const Svc::FpySequencer_PushTlmValAndTimeDirective& directive) {
+    const Svc::FpySequencer_PushTlmValAndTimeDirective& directive,
+    U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PUSH_TLM_VAL_AND_TIME, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->pushTlmValAndTime_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PUSH_TLM_VAL_AND_TIME, error);
 }
 
 //! Internal interface handler for directive_pushPrm
-void FpySequencer::directive_pushPrm_internalInterfaceHandler(const Svc::FpySequencer_PushPrmDirective& directive) {
+void FpySequencer::directive_pushPrm_internalInterfaceHandler(const Svc::FpySequencer_PushPrmDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PUSH_PRM, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->pushPrm_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PUSH_PRM, error);
 }
 
 //! Internal interface handler for directive_constCmd
-void FpySequencer::directive_constCmd_internalInterfaceHandler(const Svc::FpySequencer_ConstCmdDirective& directive) {
+void FpySequencer::directive_constCmd_internalInterfaceHandler(const Svc::FpySequencer_ConstCmdDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::CONST_CMD, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->constCmd_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::CONST_CMD, error);
 }
 
 //! Internal interface handler for directive_stackOp
-void FpySequencer::directive_stackOp_internalInterfaceHandler(const Svc::FpySequencer_StackOpDirective& directive) {
+void FpySequencer::directive_stackOp_internalInterfaceHandler(const Svc::FpySequencer_StackOpDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(directive.get__op(), sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->stackOp_directiveHandler(directive, error));
     handleDirectiveErrorCode(directive.get__op(), error);
 }
 
 //! Internal interface handler for directive_exit
-void FpySequencer::directive_exit_internalInterfaceHandler(const Svc::FpySequencer_ExitDirective& directive) {
+void FpySequencer::directive_exit_internalInterfaceHandler(const Svc::FpySequencer_ExitDirective& directive,
+                                                           U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::EXIT, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->exit_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::EXIT, error);
 }
 
 //! Internal interface handler for directive_allocate
-void FpySequencer::directive_allocate_internalInterfaceHandler(const Svc::FpySequencer_AllocateDirective& directive) {
+void FpySequencer::directive_allocate_internalInterfaceHandler(const Svc::FpySequencer_AllocateDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::ALLOCATE, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->allocate_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::ALLOCATE, error);
@@ -162,112 +227,176 @@ void FpySequencer::directive_allocate_internalInterfaceHandler(const Svc::FpySeq
 
 //! Internal interface handler for directive_storeRelConstOffset
 void FpySequencer::directive_storeRelConstOffset_internalInterfaceHandler(
-    const Svc::FpySequencer_StoreRelConstOffsetDirective& directive) {
+    const Svc::FpySequencer_StoreRelConstOffsetDirective& directive,
+    U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::STORE_REL_CONST_OFFSET, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->storeRelConstOffset_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::STORE_REL_CONST_OFFSET, error);
 }
 
 //! Internal interface handler for directive_pushVal
-void FpySequencer::directive_pushVal_internalInterfaceHandler(const Svc::FpySequencer_PushValDirective& directive) {
+void FpySequencer::directive_pushVal_internalInterfaceHandler(const Svc::FpySequencer_PushValDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PUSH_VAL, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->pushVal_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PUSH_VAL, error);
 }
 
 //! Internal interface handler for directive_loadRel
-void FpySequencer::directive_loadRel_internalInterfaceHandler(const Svc::FpySequencer_LoadRelDirective& directive) {
+void FpySequencer::directive_loadRel_internalInterfaceHandler(const Svc::FpySequencer_LoadRelDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::LOAD_REL, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->loadRel_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::LOAD_REL, error);
 }
 
 //! Internal interface handler for directive_discard
-void FpySequencer::directive_discard_internalInterfaceHandler(const Svc::FpySequencer_DiscardDirective& directive) {
+void FpySequencer::directive_discard_internalInterfaceHandler(const Svc::FpySequencer_DiscardDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::DISCARD, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->discard_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::DISCARD, error);
 }
 
 //! Internal interface handler for directive_memCmp
-void FpySequencer::directive_memCmp_internalInterfaceHandler(const Svc::FpySequencer_MemCmpDirective& directive) {
+void FpySequencer::directive_memCmp_internalInterfaceHandler(const Svc::FpySequencer_MemCmpDirective& directive,
+                                                             U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::MEMCMP, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->memCmp_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::MEMCMP, error);
 }
 
 //! Internal interface handler for directive_stackCmd
-void FpySequencer::directive_stackCmd_internalInterfaceHandler(const Svc::FpySequencer_StackCmdDirective& directive) {
+void FpySequencer::directive_stackCmd_internalInterfaceHandler(const Svc::FpySequencer_StackCmdDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::STACK_CMD, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->stackCmd_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::STACK_CMD, error);
 }
 
 //! Internal interface handler for directive_pushTime
-void FpySequencer::directive_pushTime_internalInterfaceHandler(const Svc::FpySequencer_PushTimeDirective& directive) {
+void FpySequencer::directive_pushTime_internalInterfaceHandler(const Svc::FpySequencer_PushTimeDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PUSH_TIME, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->pushTime_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PUSH_TIME, error);
 }
 
 //! Internal interface handler for directive_setSeed
-void FpySequencer::directive_setSeed_internalInterfaceHandler(const Svc::FpySequencer_SetSeedDirective& directive) {
+void FpySequencer::directive_setSeed_internalInterfaceHandler(const Svc::FpySequencer_SetSeedDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::SET_SEED, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->setSeed_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::SET_SEED, error);
 }
 
 //! Internal interface handler for directive_pushRand
-void FpySequencer::directive_pushRand_internalInterfaceHandler(const Svc::FpySequencer_PushRandDirective& directive) {
+void FpySequencer::directive_pushRand_internalInterfaceHandler(const Svc::FpySequencer_PushRandDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PUSH_RAND, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->pushRand_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PUSH_RAND, error);
 }
 
 //! Internal interface handler for directive_getField
-void FpySequencer::directive_getField_internalInterfaceHandler(const Svc::FpySequencer_GetFieldDirective& directive) {
+void FpySequencer::directive_getField_internalInterfaceHandler(const Svc::FpySequencer_GetFieldDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::GET_FIELD, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->getField_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::GET_FIELD, error);
 }
 
 //! Internal interface handler for directive_peek
-void FpySequencer::directive_peek_internalInterfaceHandler(const Svc::FpySequencer_PeekDirective& directive) {
+void FpySequencer::directive_peek_internalInterfaceHandler(const Svc::FpySequencer_PeekDirective& directive,
+                                                           U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::PEEK, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->peek_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::PEEK, error);
 }
 
 //! Internal interface handler for directive_storeRel
-void FpySequencer::directive_storeRel_internalInterfaceHandler(const Svc::FpySequencer_StoreRelDirective& directive) {
+void FpySequencer::directive_storeRel_internalInterfaceHandler(const Svc::FpySequencer_StoreRelDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::STORE_REL, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->storeRel_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::STORE_REL, error);
 }
 
 //! Internal interface handler for directive_call
-void FpySequencer::directive_call_internalInterfaceHandler(const Svc::FpySequencer_CallDirective& directive) {
+void FpySequencer::directive_call_internalInterfaceHandler(const Svc::FpySequencer_CallDirective& directive,
+                                                           U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::CALL, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->call_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::CALL, error);
 }
 
 //! Internal interface handler for directive_return
-void FpySequencer::directive_return_internalInterfaceHandler(const Svc::FpySequencer_ReturnDirective& directive) {
+void FpySequencer::directive_return_internalInterfaceHandler(const Svc::FpySequencer_ReturnDirective& directive,
+                                                             U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::RETURN, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->return_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::RETURN, error);
 }
 
 //! Internal interface handler for directive_loadAbs
-void FpySequencer::directive_loadAbs_internalInterfaceHandler(const Svc::FpySequencer_LoadAbsDirective& directive) {
+void FpySequencer::directive_loadAbs_internalInterfaceHandler(const Svc::FpySequencer_LoadAbsDirective& directive,
+                                                              U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::LOAD_ABS, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->loadAbs_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::LOAD_ABS, error);
 }
 
 //! Internal interface handler for directive_storeAbs
-void FpySequencer::directive_storeAbs_internalInterfaceHandler(const Svc::FpySequencer_StoreAbsDirective& directive) {
+void FpySequencer::directive_storeAbs_internalInterfaceHandler(const Svc::FpySequencer_StoreAbsDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::STORE_ABS, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->storeAbs_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::STORE_ABS, error);
@@ -275,14 +404,22 @@ void FpySequencer::directive_storeAbs_internalInterfaceHandler(const Svc::FpySeq
 
 //! Internal interface handler for directive_storeAbsConstOffset
 void FpySequencer::directive_storeAbsConstOffset_internalInterfaceHandler(
-    const Svc::FpySequencer_StoreAbsConstOffsetDirective& directive) {
+    const Svc::FpySequencer_StoreAbsConstOffsetDirective& directive,
+    U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::STORE_ABS_CONST_OFFSET, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->storeAbsConstOffset_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::STORE_ABS_CONST_OFFSET, error);
 }
 
 //! Internal interface handler for directive_popEvent
-void FpySequencer::directive_popEvent_internalInterfaceHandler(const Svc::FpySequencer_PopEventDirective& directive) {
+void FpySequencer::directive_popEvent_internalInterfaceHandler(const Svc::FpySequencer_PopEventDirective& directive,
+                                                               U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::POP_EVENT, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->popEvent_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::POP_EVENT, error);
@@ -290,7 +427,11 @@ void FpySequencer::directive_popEvent_internalInterfaceHandler(const Svc::FpySeq
 
 //! Internal interface handler for directive_popSerializable
 void FpySequencer::directive_popSerializable_internalInterfaceHandler(
-    const Svc::FpySequencer_PopSerializableDirective& directive) {
+    const Svc::FpySequencer_PopSerializableDirective& directive,
+    U64 sequenceIndex) {
+    if (!this->checkDirectiveExpected(Fpy::DirectiveId::POP_SERIALIZABLE, sequenceIndex)) {
+        return;
+    }
     DirectiveError error = DirectiveError::NO_ERROR;
     this->sendSignal(this->popSerializable_directiveHandler(directive, error));
     handleDirectiveErrorCode(Fpy::DirectiveId::POP_SERIALIZABLE, error);
@@ -308,6 +449,11 @@ Signal FpySequencer::waitRel_directiveHandler(const FpySequencer_WaitRelDirectiv
     U32 uSeconds = this->m_runtime.stack.pop<U32>();
     U32 seconds = this->m_runtime.stack.pop<U32>();
 
+    if (uSeconds >= Fw::TimeConstants::USECONDS_PER_SECOND) {
+        error = DirectiveError::INVALID_ARG;
+        return Signal::stmtResponse_failure;
+    }
+
     wakeupTime.add(seconds, uSeconds);
     this->m_runtime.wakeupTime = wakeupTime;
     return Signal::stmtResponse_beginSleep;
@@ -324,6 +470,11 @@ Signal FpySequencer::waitAbs_directiveHandler(const FpySequencer_WaitAbsDirectiv
     U32 seconds = this->m_runtime.stack.pop<U32>();
     FwTimeContextStoreType ctx = this->m_runtime.stack.pop<FwTimeContextStoreType>();
     FwTimeBaseStoreType base = this->m_runtime.stack.pop<FwTimeBaseStoreType>();
+
+    if (uSeconds >= Fw::TimeConstants::USECONDS_PER_SECOND) {
+        error = DirectiveError::INVALID_ARG;
+        return Signal::stmtResponse_failure;
+    }
 
     this->m_runtime.wakeupTime = Fw::Time(static_cast<TimeBase::T>(base), ctx, seconds, uSeconds);
     return Signal::stmtResponse_beginSleep;
@@ -587,6 +738,7 @@ DirectiveError FpySequencer::op_feq() {
     F64 rhs = this->m_runtime.stack.pop<F64>();
     F64 lhs = this->m_runtime.stack.pop<F64>();
     // eq is true if they are equal and neither is nan
+    // NOLINTNEXTLINE(fprime-float-equality): implements the sequence language's exact float == operator
     this->m_runtime.stack.push(static_cast<U8>((lhs == rhs) ? static_cast<U8>(FW_SERIALIZE_TRUE_VALUE)
                                                             : static_cast<U8>(FW_SERIALIZE_FALSE_VALUE)));
     return DirectiveError::NO_ERROR;
@@ -598,6 +750,7 @@ DirectiveError FpySequencer::op_fne() {
     F64 rhs = this->m_runtime.stack.pop<F64>();
     F64 lhs = this->m_runtime.stack.pop<F64>();
     // ne is true if they are not equal or either is nan
+    // NOLINTNEXTLINE(fprime-float-equality): implements the sequence language's exact float != operator
     this->m_runtime.stack.push(static_cast<U8>((lhs != rhs) ? static_cast<U8>(FW_SERIALIZE_TRUE_VALUE)
                                                             : static_cast<U8>(FW_SERIALIZE_FALSE_VALUE)));
     return DirectiveError::NO_ERROR;
@@ -656,6 +809,10 @@ DirectiveError FpySequencer::op_fpext() {
     // convert F32 to F64
     if (this->m_runtime.stack.size < sizeof(F32)) {
         return DirectiveError::STACK_UNDERFLOW;
+    }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(F64) - sizeof(F32) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
     }
     this->m_runtime.stack.push(static_cast<F64>(this->m_runtime.stack.pop<F32>()));
     return DirectiveError::NO_ERROR;
@@ -752,10 +909,10 @@ DirectiveError FpySequencer::op_sub() {
     I64 rhs = this->m_runtime.stack.pop<I64>();
     I64 lhs = this->m_runtime.stack.pop<I64>();
     // Check for overflow and underflow and return the appropriate error code
-    // Overflow can only occur when the left operand is positive and the right operand is negative. It occurs when the
-    // left (positive) operand is greater than the maximum value plus the other (negative) operand. If the right
-    // operand is positive or zero, overflow cannot occur.
-    if ((rhs < 0) && (lhs > 0) && ((std::numeric_limits<I64>::max() + rhs) < lhs)) {
+    // Overflow can only occur when the left operand is non-negative and the right operand is negative. It occurs when
+    // the left (non-negative) operand is greater than the maximum value plus the other (negative) operand. If the
+    // right operand is positive or zero, overflow cannot occur.
+    if ((rhs < 0) && (lhs >= 0) && ((std::numeric_limits<I64>::max() + rhs) < lhs)) {
         return DirectiveError::ARITHMETIC_OVERFLOW;
     }
     // Underflow can only occur when the left operand is negative and the right operand is positive. It occurs when the
@@ -907,6 +1064,7 @@ DirectiveError FpySequencer::op_fdiv() {
     }
     F64 rhs = this->m_runtime.stack.pop<F64>();
     F64 lhs = this->m_runtime.stack.pop<F64>();
+    // NOLINTNEXTLINE(fprime-float-division-guard): implements the sequence language's IEEE 754 float / operator
     this->m_runtime.stack.push(static_cast<F64>(lhs / rhs));
     return DirectiveError::NO_ERROR;
 }
@@ -942,9 +1100,11 @@ DirectiveError FpySequencer::op_fmod() {
     // Adjust to match Python's floored-modulo semantics: if the signs of the
     // remainder and divisor differ, add the divisor once. This mirrors op_smod
     // and is the exact frem + fadd the VM model computes (at most one rounded add).
+    // NOLINTNEXTLINE(fprime-float-equality): implements the sequence language's float % operator (exact zero)
+    const bool isExactZero = (res == 0);
     if ((res > 0 && rhs < 0) || (res < 0 && rhs > 0)) {
         res += rhs;
-    } else if (res == 0) {
+    } else if (isExactZero) {
         // Python normalizes an exact-multiple result so the zero carries the
         // divisor's sign (CPython float_rem); fmod leaves the dividend's.
         res = std::copysign(0.0, rhs);
@@ -956,6 +1116,10 @@ DirectiveError FpySequencer::op_siext_8_64() {
     if (this->m_runtime.stack.size < sizeof(I8)) {
         return DirectiveError::STACK_UNDERFLOW;
     }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(I64) - sizeof(I8) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
+    }
     I8 src = this->m_runtime.stack.pop<I8>();
     this->m_runtime.stack.push(static_cast<I64>(src));
     return DirectiveError::NO_ERROR;
@@ -963,6 +1127,10 @@ DirectiveError FpySequencer::op_siext_8_64() {
 DirectiveError FpySequencer::op_siext_16_64() {
     if (this->m_runtime.stack.size < sizeof(I16)) {
         return DirectiveError::STACK_UNDERFLOW;
+    }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(I64) - sizeof(I16) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
     }
     I16 src = this->m_runtime.stack.pop<I16>();
     this->m_runtime.stack.push(static_cast<I64>(src));
@@ -972,6 +1140,10 @@ DirectiveError FpySequencer::op_siext_32_64() {
     if (this->m_runtime.stack.size < sizeof(I32)) {
         return DirectiveError::STACK_UNDERFLOW;
     }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(I64) - sizeof(I32) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
+    }
     I32 src = this->m_runtime.stack.pop<I32>();
     this->m_runtime.stack.push(static_cast<I64>(src));
     return DirectiveError::NO_ERROR;
@@ -979,6 +1151,10 @@ DirectiveError FpySequencer::op_siext_32_64() {
 DirectiveError FpySequencer::op_ziext_8_64() {
     if (this->m_runtime.stack.size < sizeof(U8)) {
         return DirectiveError::STACK_UNDERFLOW;
+    }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(U64) - sizeof(U8) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
     }
     U8 src = this->m_runtime.stack.pop<U8>();
     this->m_runtime.stack.push(static_cast<U64>(src));
@@ -988,6 +1164,10 @@ DirectiveError FpySequencer::op_ziext_16_64() {
     if (this->m_runtime.stack.size < sizeof(U16)) {
         return DirectiveError::STACK_UNDERFLOW;
     }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(U64) - sizeof(U16) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
+    }
     U16 src = this->m_runtime.stack.pop<U16>();
     this->m_runtime.stack.push(static_cast<U64>(src));
     return DirectiveError::NO_ERROR;
@@ -995,6 +1175,10 @@ DirectiveError FpySequencer::op_ziext_16_64() {
 DirectiveError FpySequencer::op_ziext_32_64() {
     if (this->m_runtime.stack.size < sizeof(U32)) {
         return DirectiveError::STACK_UNDERFLOW;
+    }
+    // the result is wider than the operand, so it needs room to grow
+    if (sizeof(U64) - sizeof(U32) > Fpy::MAX_STACK_SIZE - this->m_runtime.stack.size) {
+        return DirectiveError::STACK_OVERFLOW;
     }
     U32 src = this->m_runtime.stack.pop<U32>();
     this->m_runtime.stack.push(static_cast<U64>(src));
@@ -1655,6 +1839,9 @@ Signal FpySequencer::return_directiveHandler(const FpySequencer_ReturnDirective&
     if (returnValSize > 0) {
         // Not Stack::move: the source region sits above the truncated stack size, which
         // Stack::move rejects. Both regions were bounds-checked above against MAX_STACK_SIZE.
+        // returnValSize <= the stack size before truncation (checked above), which is <= MAX_STACK_SIZE
+        FW_ASSERT(returnValOffset <= Fpy::MAX_STACK_SIZE - returnValSize, static_cast<FwAssertArgType>(returnValOffset),
+                  static_cast<FwAssertArgType>(returnValSize));
         (void)memmove(this->m_runtime.stack.top(), &this->m_runtime.stack.bytes[returnValOffset], returnValSize);
         this->m_runtime.stack.size += returnValSize;
     }
@@ -1791,9 +1978,13 @@ Signal FpySequencer::popSerializable_directiveHandler(const FpySequencer_PopSeri
     Fw::SerializeStatus stat = buf.setBuffLen(directive.get_size());
     FW_ASSERT(stat == Fw::SerializeStatus::FW_SERIALIZE_OK, static_cast<FwAssertArgType>(stat));
 
-    // Call output port and verify serialization succeeds
+    // Call output port; a typed downstream port reports deserialize failures here, which is
+    // untrusted sequence content (e.g. undersized payload), not an invariant to assert on
     Fw::SerializeStatus portStatus = this->serialOut_out(portIndex, buf);
-    FW_ASSERT(portStatus == Fw::SerializeStatus::FW_SERIALIZE_OK, static_cast<FwAssertArgType>(portStatus));
+    if (portStatus != Fw::SerializeStatus::FW_SERIALIZE_OK) {
+        error = DirectiveError::SERIAL_PORT_DESERIALIZE_FAILURE;
+        return Signal::stmtResponse_failure;
+    }
 
     // Pop data from stack
     this->m_runtime.stack.size -= directive.get_size();

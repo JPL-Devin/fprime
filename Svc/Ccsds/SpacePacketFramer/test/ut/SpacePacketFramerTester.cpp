@@ -5,6 +5,9 @@
 // ======================================================================
 
 #include "SpacePacketFramerTester.hpp"
+#include <cstring>
+#include <limits>
+#include <string>
 #include "STest/Random/Random.hpp"
 #include "Svc/Ccsds/TestUtils/TestUtils.hpp"
 #include "Svc/Ccsds/Types/FppConstantsAc.hpp"
@@ -12,6 +15,15 @@
 namespace Svc {
 
 namespace Ccsds {
+
+//! Largest packet data field, in bytes
+static const FwSizeType MAX_PACKET_DATA_SIZE = std::numeric_limits<U16>::max();
+//! Largest APID that fits the 11-bit APID field
+static const U16 MAX_APID = SpacePacketSubfields::ApidMask;
+//! Payload one byte past the largest packet data field
+static U8 s_largePayload[MAX_PACKET_DATA_SIZE + 1];
+//! Frame storage for the large payload
+static U8 s_largeFrame[SpacePacketHeader::SERIALIZED_SIZE + sizeof(s_largePayload)];
 
 // ----------------------------------------------------------------------
 // Construction and destruction
@@ -66,14 +78,17 @@ void SpacePacketFramerTester::testNominalFraming() {
         GTEST_SKIP() << "Could not find a valid APID\n";
     }
     const auto apid = apidOption.value();
+    // Set packet type to SPP_COMMAND
+    ComCfg::SppPacketType::T pktType = ComCfg::SppPacketType::SPP_COMMAND;
     // Choose a random 14-bit sequence count
-    U16 seqCount = static_cast<U8>(STest::Random::lowerUpper(0, 0x3FFF));
+    U16 seqCount = static_cast<U16>(STest::Random::lowerUpper(0, 0x3FFF));
     // Choose a random secondary header flag
     bool hasSecHdr = static_cast<bool>(STest::Random::lowerUpper(0, 1));
     // Choose random 2-bit sequence flags
     U8 seqFlags = static_cast<U8>(STest::Random::lowerUpper(0, 3));
     ComCfg::FrameContext context;
     context.set_apid(apid);
+    context.set_pktType(pktType);
     context.set_hasSecHdr(hasSecHdr);
     context.set_sequenceFlags(seqFlags);
     this->m_nextSeqCount = seqCount;  // seqCount to be returned by getApidSeqCount output port
@@ -92,6 +107,11 @@ void SpacePacketFramerTester::testNominalFraming() {
     // Verify APID in packetIdentification
     U16 extractedApid = header.get_packetIdentification() & SpacePacketSubfields::ApidMask;
     ASSERT_EQ(extractedApid, apid);
+
+    // Verify SPP packet type in packetIdentification
+    U16 extractedPktType = static_cast<U16>((header.get_packetIdentification() & SpacePacketSubfields::PktTypeMask) >>
+                                            SpacePacketSubfields::PktTypeOffset);
+    ASSERT_EQ(extractedPktType, static_cast<U16>(pktType));
 
     // Verify secondary header flag in packetIdentification
     U16 extractedSecHdr = static_cast<U16>((header.get_packetIdentification() & SpacePacketSubfields::SecHdrMask) >>
@@ -184,6 +204,70 @@ void SpacePacketFramerTester ::testUndersizedAllocationEmitsComStatus() {
     ASSERT_from_comStatusOut(0, Fw::Success(Fw::Success::SUCCESS));
 }
 
+void SpacePacketFramerTester ::testDataSizeLimits() {
+    for (FwSizeType i = 0; i < sizeof(s_largePayload); ++i) {
+        s_largePayload[i] = static_cast<U8>(STest::Random::lowerUpper(0, 0xFF));
+    }
+    ComCfg::FrameContext context;
+    context.set_apid(static_cast<ComCfg::Apid::T>(0x01));
+    this->m_nextSeqCount = 0;
+    this->m_useLargeAlloc = true;
+
+    const FwSizeType limits[] = {1, MAX_PACKET_DATA_SIZE};
+    for (const FwSizeType dataSize : limits) {
+        this->clearHistory();
+        Fw::Buffer data(s_largePayload, dataSize);
+        this->invoke_to_dataIn(0, data, context);
+
+        ASSERT_from_dataOut_SIZE(1);
+        Fw::Buffer outBuffer = this->fromPortHistory_dataOut->at(0).data;
+        ASSERT_EQ(outBuffer.getData(), s_largeFrame);
+        ASSERT_EQ(outBuffer.getSize(), SpacePacketHeader::SERIALIZED_SIZE + dataSize);
+        SpacePacketHeader header;
+        ASSERT_EQ(outBuffer.getDeserializer().deserializeTo(header), Fw::FW_SERIALIZE_OK);
+        // The length field holds the data size minus one
+        ASSERT_EQ(header.get_packetDataLength(), dataSize - 1);
+        ASSERT_EQ(::memcmp(outBuffer.getData() + SpacePacketHeader::SERIALIZED_SIZE, s_largePayload, dataSize), 0);
+        ASSERT_from_dataReturnOut_SIZE(1);
+        ASSERT_from_dataReturnOut(0, data, context);
+    }
+}
+
+void SpacePacketFramerTester ::testDataSizePastLimits() {
+    ComCfg::FrameContext context;
+    context.set_apid(static_cast<ComCfg::Apid::T>(0x01));
+    this->m_nextSeqCount = 0;
+    this->m_useLargeAlloc = true;
+
+    Fw::Buffer empty(s_largePayload, 0);
+    ASSERT_DEATH_IF_SUPPORTED(this->invoke_to_dataIn(0, empty, context), "SpacePacketFramer.cpp");
+    Fw::Buffer tooLarge(s_largePayload, MAX_PACKET_DATA_SIZE + 1);
+    ASSERT_DEATH_IF_SUPPORTED(this->invoke_to_dataIn(0, tooLarge, context), "SpacePacketFramer.cpp");
+}
+
+void SpacePacketFramerTester ::testApidLimits() {
+    U8 payload[] = {0xAB};
+    Fw::Buffer data(payload, sizeof(payload));
+    ComCfg::FrameContext context;
+    this->m_nextSeqCount = 0;
+
+    // Largest APID that fits the 11-bit field
+    context.set_apid(static_cast<ComCfg::Apid::T>(MAX_APID));
+    this->invoke_to_dataIn(0, data, context);
+    ASSERT_from_dataOut_SIZE(1);
+    Fw::Buffer outBuffer = this->fromPortHistory_dataOut->at(0).data;
+    SpacePacketHeader header;
+    ASSERT_EQ(outBuffer.getDeserializer().deserializeTo(header), Fw::FW_SERIALIZE_OK);
+    ASSERT_EQ(header.get_packetIdentification() & MAX_APID, MAX_APID);
+
+    // One past the field
+    this->clearHistory();
+    context.set_apid(static_cast<ComCfg::Apid::T>(MAX_APID + 1));
+    // The APID check reports the rejected APID
+    ASSERT_DEATH_IF_SUPPORTED(this->invoke_to_dataIn(0, data, context),
+                              "SpacePacketFramer\\.cpp:[0-9]+\" " + std::to_string(MAX_APID + 1) + "\n");
+}
+
 // ----------------------------------------------------------------------
 // Output port handler overrides
 // ----------------------------------------------------------------------
@@ -198,6 +282,9 @@ Fw::Buffer SpacePacketFramerTester ::from_bufferAllocate_handler(FwIndexType por
     if (this->m_useInvalidAlloc) {
         // Simulate an exhausted pool: return an invalid (empty) buffer
         return Fw::Buffer();
+    }
+    if (this->m_useLargeAlloc) {
+        return Fw::Buffer(s_largeFrame, size);
     }
     FwSizeType allocation = (this->m_useOversizedAlloc) ? sizeof(this->m_internalDataBuffer) : size;
     if (this->m_useUndersizedAlloc) {

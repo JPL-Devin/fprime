@@ -124,3 +124,10 @@ temp_dir/
 *.exe
 *.out
 *.app
+
+# Claude files
+.mylocalauthcache
+.claude/*
+!.claude/skills
+!.claude/agents
+.auth_key

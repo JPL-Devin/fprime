@@ -15,6 +15,8 @@ register_fprime_module(
     "${CMAKE_CURRENT_LIST_DIR}/FPrimeSequence.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/Sequence.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/formats/AMPCSSequence.cpp"
+  DEPENDS
+    Utils_Hash
 )
 # ## UTs ###
 register_fprime_ut(
@@ -22,6 +24,7 @@ register_fprime_ut(
     "${CMAKE_CURRENT_LIST_DIR}/CmdSequencer.fpp"
   SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/AMPCS.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/BufferAllocation.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CommandBuffers.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/Health.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/ImmediateBase.cpp"
@@ -42,6 +45,7 @@ register_fprime_ut(
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/NoRecordsFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/BadTimeBaseFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/BadTimeContextFile.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/BadUSecFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/Buffers.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/DataAfterRecordsFile.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/SequenceFiles/EmptyFile.cpp"
@@ -62,10 +66,9 @@ register_fprime_ut(
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/JoinWait.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CmdSequencerMain.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CmdSequencerTester.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/Rules/Support.cpp"
   DEPENDS
-    Os_File_Posix_Implementation
-  CHOOSES_IMPLEMENTATIONS
-    Os_File_None
+    STest
 )
 set (UT_TARGET_NAME "${FPRIME_CURRENT_MODULE}_ut_exe")
 if (TARGET "${UT_TARGET_NAME}")

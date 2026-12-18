@@ -3,9 +3,8 @@
 name: "Ref"
 
 on:
-  schedule:
-    - cron: "0 21 * * *"  # Nightly at 2:00 PM US/Pacific (PDT)
   push:
+    # devel is built by the Nightly (nightly.yml), not on each merge
     branches: [release/**]
   pull_request:
     branches: [devel, release/**]
@@ -15,6 +14,8 @@ on:
       - ".github/actions/spelling/**"
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/agents/**"
+      - ".agents/**"
+      - ".claude/**"
   workflow_dispatch:
     inputs:
       runner:
@@ -32,6 +33,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Lets the ccache action delete the cache copies its own save supersedes
+  actions: write
 
 jobs:
   build:
@@ -39,8 +42,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs only on the nightly schedule
-        include: ${{ github.event_name == 'schedule' && fromJSON('[{"runner":"ubuntu-22.04","jobs":"random"},{"runner":"macos-latest","jobs":"2"}]') || fromJSON('[{"runner":"ubuntu-22.04","jobs":"random"}]') }}
+        include:
+          - runner: ubuntu-22.04
+            jobs: "random"
+          - runner: macos-latest
+            jobs: "4"
     timeout-minutes: 30
     runs-on: ${{ github.event.inputs.runner || matrix.runner }}
     steps:
@@ -54,11 +60,33 @@ jobs:
         uses: nasa/fprime-actions/setup@devel
         with:
           location: ${{ github.workspace }}
+          # Bare pip, as users install: keeps the documented install path tested
+          installer: pip
       - name: "Build Ref"
+        id: build
         uses: nasa/fprime-actions/build@devel
         with:
           working-directory: "TestDeploymentsProject"
           jobs: ${{ github.event.inputs.jobs || matrix.jobs }}
+      # Checklist 5.2: the components this topology instantiates were built into a deployment
+      - name: "Checklist evidence (deployment)"
+        if: always() && runner.os == 'Linux'
+        uses: nasa/fprime-actions/checklist-evidence@devel
+        with:
+          kind: deployment
+          status: ${{ steps.build.outcome }}
+          name: Ref
+          platform: Linux
+          root: TestDeploymentsProject
+          topology: Ref.Ref
+      # Checklist 2.17: the FPP of these modules generated auto-code that compiled
+      - name: "Checklist evidence (auto-code)"
+        if: always() && runner.os == 'Linux'
+        uses: nasa/fprime-actions/checklist-evidence@devel
+        with:
+          kind: autocode
+          status: ${{ steps.build.outcome }}
+          build-cache: TestDeploymentsProject/build-fprime-automatic-native
       - name: "Archive Build Artifacts"
         uses: actions/upload-artifact@v7
         with:
@@ -72,8 +100,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs only on the nightly schedule
-        include: ${{ github.event_name == 'schedule' && fromJSON('[{"runner":"ubuntu-22.04"},{"runner":"macos-latest"}]') || fromJSON('[{"runner":"ubuntu-22.04"}]') }}
+        include:
+          - runner: ubuntu-22.04
+          - runner: macos-latest
     timeout-minutes: 30
     runs-on: ${{ github.event.inputs.runner || matrix.runner }}
     steps:
@@ -87,6 +116,10 @@ jobs:
         uses: nasa/fprime-actions/setup@devel
         with:
           location: ${{ github.workspace }}
+          # Bare pip, as users install: keeps the documented install path tested
+          installer: pip
+          # No C/C++ is compiled here: the Ref binary comes from the build job
+          ccache: "false"
       # Upgrade GDS to a matching pr-xxxx branch if it exists; never fall back to devel
       - name: "Upgrade fprime-gds to pr-xxxx (if it exists)"
         if: github.event_name == 'pull_request'
@@ -94,6 +127,20 @@ jobs:
         with:
           repository: nasa/fprime-gds
           pr-branch-only: true
+      # Upgrade the Fpy compiler to a matching pr-xxxx branch if it exists; never fall back to devel
+      - name: "Upgrade fprime-fpy to pr-xxxx (if it exists)"
+        if: github.event_name == 'pull_request'
+        uses: nasa/fprime-actions/upgrade-package@devel
+        with:
+          repository: fprime-community/fpy
+          pr-branch-only: true
+      # The Fpy integration test (Ref/test/int/test_fpy.py) compiles its sequence to WebAssembly,
+      # which needs the compiler's wasm extra (LLVM and wasm-ld) on top of the pinned package
+      - name: "Install the Fpy wasm backend"
+        run: pip3 install "fprime-fpy[wasm]"
+      # The Rust integration test (Ref/test/int/test_rust.py) builds the crate in Ref/test/int/rust
+      - name: "Setup fprime-wasm"
+        uses: ./.github/actions/setup-fprime-wasm
       - name: "Download Build Artifacts"
         uses: actions/download-artifact@v8
         with:
@@ -118,6 +165,8 @@ jobs:
           binary: "build-artifacts/*/Ref/bin/Ref"
           gds-args: "--dictionary build-artifacts/*/Ref/dict/RefTopologyDictionary.json"
           pytest-args: "Ref --deployment-config ${{ github.workspace }}/TestDeploymentsProject/Ref/test/int/int_config.json"
+          # The suite runs close to the default 300s under valgrind, and the Fpy sequence adds about a minute
+          timeout: "600"
           valgrind: ${{ runner.os == 'Linux' && 'true' || 'false' }}
 
   unit-tests:
@@ -125,8 +174,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs only on the nightly schedule
-        include: ${{ github.event_name == 'schedule' && fromJSON('[{"runner":"ubuntu-22.04","jobs":"random"},{"runner":"macos-latest","jobs":"2"}]') || fromJSON('[{"runner":"ubuntu-22.04","jobs":"random"}]') }}
+        include:
+          - runner: ubuntu-22.04
+            jobs: "random"
+          - runner: macos-latest
+            jobs: "4"
     timeout-minutes: 30
     runs-on: ${{ github.event.inputs.runner || matrix.runner }}
     steps:
@@ -140,6 +192,8 @@ jobs:
         uses: nasa/fprime-actions/setup@devel
         with:
           location: ${{ github.workspace }}
+          # Bare pip, as users install: keeps the documented install path tested
+          installer: pip
       - name: "Run Unit Tests"
         uses: nasa/fprime-actions/run-unit-tests@devel
         with:

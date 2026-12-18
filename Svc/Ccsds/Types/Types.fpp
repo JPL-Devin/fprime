@@ -34,6 +34,10 @@ module Ccsds {
     @ An on-stack buffer sized to hold an SDLS key
     type SdlsKeyBuffer
 
+    @ Size in bytes of the security association index Svc.Ccsds.CcsdsSdlsFramer prepends to each frame
+    @ (static_asserted there against the serialized size of ComCfg.FrameContext.saIndex)
+    constant SdlsSaIndexSize = 2
+
     @ A single security association index to port index mapping entry
     struct SaMapEntry {
         securityAssociationIndex: U16,  @< Security association index
@@ -140,12 +144,20 @@ module Ccsds {
     struct TMTrailer {
         fecf: U16             @< 16 bit Frame Error Control Field (CRC16)
     }
+    @ Serialized size of TMHeader in bytes; Svc.Ccsds.TmFramer static_asserts it against TMHeader::SERIALIZED_SIZE
+    constant TmHeaderSize = 6
+    @ Serialized size of TMTrailer in bytes; Svc.Ccsds.TmFramer static_asserts it against TMTrailer::SERIALIZED_SIZE
+    constant TmTrailerSize = 2
+    @ Size in bytes of the TM Transfer Frame Data Field: the payload Svc.Ccsds.TmFramer expects on each frame
+    constant TmDataFieldSize = ComCfg.TmFrameFixedSize - TmHeaderSize - TmTrailerSize
     @ Offsets for serializing individual sub-fields in TM headers
     module TMSubfields {
         constant frameVersionOffset = 14
         constant spacecraftIdOffset = 4
         constant virtualChannelIdOffset = 1
         constant segLengthOffset = 11
+        constant spacecraftIdMask = 0x03FF       @< 10 bit Spacecraft ID field of the Primary Header, unshifted (apply before spacecraftIdOffset)
+        constant vcIdMask = 0x07                 @< 3 bit Virtual Channel ID field of the Primary Header, unshifted (apply before virtualChannelIdOffset)
         constant fhpMask = 0x07FF                @< 11 bit First Header Pointer field of Data Field Status
         # Special First Header Pointer values per CCSDS 132.0-B-3 Sections 4.1.2.7.6.4 & 4.1.2.7.6.5
         constant FHP_NO_PACKET_START = 0x7FF     @< No packet starts in this frame (continuation data only)
@@ -186,6 +198,9 @@ module Ccsds {
         constant cycleCountFlagMask = 0x00000040      @< 0b01000000 - bit [6]
         constant spacecraftIdMsbMask = 0x00000030     @< 0b00110000 - bits [5:4]
         constant vcFrameCountCycleMask = 0x0000000F   @< 0b00001111 - bits [3:0]
+
+        # position of the frame count cycle in the 28-bit extended frame count
+        constant vcFrameCountCycleExtensionMask = 0x0F000000  @< bits [27:24]
     }
 
     @ Special values for AOS M_PDU First Header Pointer

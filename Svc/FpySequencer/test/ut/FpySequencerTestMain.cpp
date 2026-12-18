@@ -5,8 +5,11 @@
 #include <cmath>
 #include "FpySequencerTester.hpp"
 #include "Fw/Com/ComPacket.hpp"
+#include "Fw/Test/UnitTest.hpp"
+#include "Fw/Time/TimePortAc.hpp"
 #include "Fw/Types/MallocAllocator.hpp"
 #include "Os/FileSystem.hpp"
+#include "STest/Random/Random.hpp"
 #include "Svc/FpySequencer/FppConstantsAc.hpp"
 #include "config/SerialPortIndexEnumAc.hpp"
 
@@ -16,7 +19,16 @@ using Signal = FpySequencer_SequencerStateMachineStateMachineBase::Signal;
 using State = FpySequencer_SequencerStateMachineStateMachineBase::State;
 using DirectiveError = Fpy::DirectiveErrorCode;
 
+namespace {
+// Registered below; deserialization is expected to fail before this can run
+void failIfInvokedTimePortCallback(Fw::PassiveComponentBase* callComp, FwIndexType portNum, Fw::Time& time) {
+    FAIL() << "Time port callback should not run when the payload is too small to deserialize";
+}
+}  // namespace
+
 TEST_F(FpySequencerTester, waitRel) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_WaitRelDirective directive{};
     Fw::Time testTime(100, 100);
     setTestTime(testTime);
@@ -30,7 +42,24 @@ TEST_F(FpySequencerTester, waitRel) {
     ASSERT_EQ(tester_get_m_runtime_ptr()->wakeupTime, Fw::Time(105, 223));
 }
 
+TEST_F(FpySequencerTester, waitRel_invalidUSeconds) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_WaitRelDirective directive{};
+    Fw::Time testTime(100, 100);
+    setTestTime(testTime);
+
+    tester_push<U32>(5);
+    tester_push<U32>(1000000);
+    DirectiveError err = DirectiveError::NO_ERROR;
+    Signal result = tester_waitRel_directiveHandler(directive, err);
+    ASSERT_EQ(result, Signal::stmtResponse_failure);
+    ASSERT_EQ(err, DirectiveError::INVALID_ARG);
+}
+
 TEST_F(FpySequencerTester, waitAbs) {
+    REQUIREMENT("FPY-SEQ-008");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_WaitAbsDirective directive{};
 
     tester_push<FwTimeBaseStoreType>(0);
@@ -44,7 +73,25 @@ TEST_F(FpySequencerTester, waitAbs) {
     ASSERT_EQ(tester_get_m_runtime_ptr()->wakeupTime, Fw::Time(5, 123));
 }
 
+TEST_F(FpySequencerTester, waitAbs_invalidUSeconds) {
+    REQUIREMENT("FPY-SEQ-008");
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_WaitAbsDirective directive{};
+
+    tester_push<FwTimeBaseStoreType>(0);
+    tester_push<U8>(0);
+    tester_push<U32>(5);
+    tester_push<U32>(1000000);
+    DirectiveError err = DirectiveError::NO_ERROR;
+    Signal result = tester_waitAbs_directiveHandler(directive, err);
+    ASSERT_EQ(result, Signal::stmtResponse_failure);
+    ASSERT_EQ(err, DirectiveError::INVALID_ARG);
+}
+
 TEST_F(FpySequencerTester, goto) {
+    REQUIREMENT("FPY-SEQ-001");
+    REQUIREMENT("FPY-SEQ-017");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_GotoDirective directive(123);
     tester_get_m_sequenceObj_ptr()->get_header().set_statementCount(456);
     DirectiveError err = DirectiveError::NO_ERROR;
@@ -72,6 +119,8 @@ TEST_F(FpySequencerTester, goto) {
 }
 
 TEST_F(FpySequencerTester, if) {
+    REQUIREMENT("FPY-SEQ-001");
+    REQUIREMENT("FPY-SEQ-021");
     tester_get_m_runtime_ptr()->nextStatementIndex = 100;
     tester_get_m_sequenceObj_ptr()->get_header().set_statementCount(123);
     tester_push<U8>(1);
@@ -122,6 +171,8 @@ TEST_F(FpySequencerTester, if) {
 }
 
 TEST_F(FpySequencerTester, noOp) {
+    REQUIREMENT("FPY-SEQ-018");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_NoOpDirective directive;
     DirectiveError err = DirectiveError::NO_ERROR;
     Signal result = tester_noOp_directiveHandler(directive, err);
@@ -130,6 +181,8 @@ TEST_F(FpySequencerTester, noOp) {
 }
 
 TEST_F(FpySequencerTester, pushTlmVal) {
+    REQUIREMENT("FPY-SEQ-003");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PushTlmValDirective directive(456);
     nextTlmId = 456;
     nextTlmValue.setBuffLen(2);
@@ -173,6 +226,8 @@ TEST_F(FpySequencerTester, pushTlmVal) {
 }
 
 TEST_F(FpySequencerTester, pushTlmValAndTime) {
+    REQUIREMENT("FPY-SEQ-003");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PushTlmValAndTimeDirective directive(456);
     nextTlmId = 456;
     nextTlmValue.setBuffLen(1);
@@ -229,6 +284,8 @@ TEST_F(FpySequencerTester, pushTlmValAndTime) {
 // the push, and the stack then asserts. The remaining-capacity form reports STACK_OVERFLOW.
 // In the default configuration (65535) the request fits and the test checks the exact resulting size.
 TEST_F(FpySequencerTester, pushTlmValAndTimeFullBuffer) {
+    REQUIREMENT("FPY-SEQ-003");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PushTlmValAndTimeDirective directive(456);
     nextTlmId = 456;
     nextTlmValue.setBuffLen(FW_TLM_BUFFER_MAX_SIZE);
@@ -249,6 +306,8 @@ TEST_F(FpySequencerTester, pushTlmValAndTimeFullBuffer) {
 }
 
 TEST_F(FpySequencerTester, pushPrm) {
+    REQUIREMENT("FPY-SEQ-004");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PushPrmDirective directive(456);
     nextPrmId = 456;
     nextPrmValue.setBuffLen(2);
@@ -300,6 +359,8 @@ TEST_F(FpySequencerTester, pushPrm) {
 }
 
 TEST_F(FpySequencerTester, cmd) {
+    REQUIREMENT("FPY-SEQ-013");
+    REQUIREMENT("FPY-SEQ-021");
     U8 data[4] = {0x12, 0x23, 0x34, 0x45};
     FpySequencer_ConstCmdDirective directive(123, 0, sizeof(data));
     memcpy(directive.get_argBuf(), data, sizeof(data));
@@ -337,6 +398,8 @@ TEST_F(FpySequencerTester, cmd) {
 }
 
 TEST_F(FpySequencerTester, cmdStackOverflow) {
+    REQUIREMENT("FPY-SEQ-013");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_ConstCmdDirective directive(123, 0, 0);
     DirectiveError err = DirectiveError::NO_ERROR;
     // fill the stack so there is no room left to push the cmd response code
@@ -357,6 +420,7 @@ TEST_F(FpySequencerTester, cmdStackOverflow) {
 }
 
 TEST_F(FpySequencerTester, stackOp) {
+    REQUIREMENT("FPY-SEQ-021");
     // Test EQ (equal)
     FpySequencer_StackOpDirective directiveEQ(Fpy::DirectiveId::IEQ);
     tester_push<I64>(10);
@@ -469,6 +533,8 @@ TEST_F(FpySequencerTester, stackOp) {
 }
 
 TEST_F(FpySequencerTester, ieq) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-1);
     tester_push<I64>(-1);
     ASSERT_EQ(tester_op_ieq(), DirectiveError::NO_ERROR);
@@ -481,6 +547,8 @@ TEST_F(FpySequencerTester, ieq) {
 }
 
 TEST_F(FpySequencerTester, ine) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-1);
     tester_push<I64>(-1);
     ASSERT_EQ(tester_op_ine(), DirectiveError::NO_ERROR);
@@ -493,6 +561,8 @@ TEST_F(FpySequencerTester, ine) {
 }
 
 TEST_F(FpySequencerTester, or) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U8>(FW_SERIALIZE_TRUE_VALUE);
     tester_push<U8>(FW_SERIALIZE_TRUE_VALUE);
     ASSERT_EQ(tester_op_or(), DirectiveError::NO_ERROR);
@@ -510,6 +580,8 @@ TEST_F(FpySequencerTester, or) {
 }
 
 TEST_F(FpySequencerTester, and) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U8>(FW_SERIALIZE_FALSE_VALUE);
     tester_push<U8>(FW_SERIALIZE_FALSE_VALUE);
     ASSERT_EQ(tester_op_and(), DirectiveError::NO_ERROR);
@@ -527,6 +599,8 @@ TEST_F(FpySequencerTester, and) {
 }
 
 TEST_F(FpySequencerTester, ult) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(0);
     tester_push<U64>(std::numeric_limits<U64>::max());
     ASSERT_EQ(tester_op_ult(), DirectiveError::NO_ERROR);
@@ -546,6 +620,8 @@ TEST_F(FpySequencerTester, ult) {
 }
 
 TEST_F(FpySequencerTester, ule) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(0);
     tester_push<U64>(std::numeric_limits<U64>::max());
     ASSERT_EQ(tester_op_ule(), DirectiveError::NO_ERROR);
@@ -571,6 +647,8 @@ TEST_F(FpySequencerTester, ule) {
 }
 
 TEST_F(FpySequencerTester, ugt) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(std::numeric_limits<U64>::max());
     tester_push<U64>(0);
     ASSERT_EQ(tester_op_ugt(), DirectiveError::NO_ERROR);
@@ -590,6 +668,8 @@ TEST_F(FpySequencerTester, ugt) {
 }
 
 TEST_F(FpySequencerTester, uge) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(std::numeric_limits<U64>::max());
     tester_push<U64>(0);
     ASSERT_EQ(tester_op_uge(), DirectiveError::NO_ERROR);
@@ -615,6 +695,8 @@ TEST_F(FpySequencerTester, uge) {
 }
 
 TEST_F(FpySequencerTester, slt) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(0);
     tester_push<I64>(std::numeric_limits<I64>::max());
     ASSERT_EQ(tester_op_slt(), DirectiveError::NO_ERROR);
@@ -634,6 +716,8 @@ TEST_F(FpySequencerTester, slt) {
 }
 
 TEST_F(FpySequencerTester, sle) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(0);
     tester_push<I64>(std::numeric_limits<I64>::max());
     ASSERT_EQ(tester_op_sle(), DirectiveError::NO_ERROR);
@@ -653,6 +737,8 @@ TEST_F(FpySequencerTester, sle) {
 }
 
 TEST_F(FpySequencerTester, sgt) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(0);
     tester_push<I64>(std::numeric_limits<I64>::max());
     ASSERT_EQ(tester_op_sgt(), DirectiveError::NO_ERROR);
@@ -672,6 +758,8 @@ TEST_F(FpySequencerTester, sgt) {
 }
 
 TEST_F(FpySequencerTester, sge) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(0);
     tester_push<I64>(std::numeric_limits<I64>::max());
     ASSERT_EQ(tester_op_sge(), DirectiveError::NO_ERROR);
@@ -691,6 +779,8 @@ TEST_F(FpySequencerTester, sge) {
 }
 
 TEST_F(FpySequencerTester, flt) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(0.0);
     tester_push<F64>(std::numeric_limits<F64>::max());
     ASSERT_EQ(tester_op_flt(), DirectiveError::NO_ERROR);
@@ -716,6 +806,8 @@ TEST_F(FpySequencerTester, flt) {
 }
 
 TEST_F(FpySequencerTester, fle) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(0.0);
     tester_push<F64>(std::numeric_limits<F64>::max());
     ASSERT_EQ(tester_op_fle(), DirectiveError::NO_ERROR);
@@ -741,6 +833,8 @@ TEST_F(FpySequencerTester, fle) {
 }
 
 TEST_F(FpySequencerTester, fgt) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(0.0);
     tester_push<F64>(std::numeric_limits<F64>::max());
     ASSERT_EQ(tester_op_fgt(), DirectiveError::NO_ERROR);
@@ -766,6 +860,8 @@ TEST_F(FpySequencerTester, fgt) {
 }
 
 TEST_F(FpySequencerTester, fge) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(0.0);
     tester_push<F64>(std::numeric_limits<F64>::max());
     ASSERT_EQ(tester_op_fge(), DirectiveError::NO_ERROR);
@@ -791,6 +887,8 @@ TEST_F(FpySequencerTester, fge) {
 }
 
 TEST_F(FpySequencerTester, feq) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(0.0);
     tester_push<F64>(std::numeric_limits<F64>::max());
     ASSERT_EQ(tester_op_feq(), DirectiveError::NO_ERROR);
@@ -816,6 +914,8 @@ TEST_F(FpySequencerTester, feq) {
 }
 
 TEST_F(FpySequencerTester, fne) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(0.0);
     tester_push<F64>(std::numeric_limits<F64>::max());
     ASSERT_EQ(tester_op_fne(), DirectiveError::NO_ERROR);
@@ -841,12 +941,16 @@ TEST_F(FpySequencerTester, fne) {
 }
 
 TEST_F(FpySequencerTester, not) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U8>(FW_SERIALIZE_TRUE_VALUE);
     ASSERT_EQ(tester_op_not(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_get_m_runtime_ptr()->stack.bytes[0], FW_SERIALIZE_FALSE_VALUE);
 }
 
 TEST_F(FpySequencerTester, fptrunc) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     F64 src = 123.123;
     F32 expected = static_cast<F32>(src);
 
@@ -856,6 +960,8 @@ TEST_F(FpySequencerTester, fptrunc) {
 }
 
 TEST_F(FpySequencerTester, fpext) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     F32 src = 123.123f;
     F64 expected = static_cast<F64>(src);
 
@@ -865,6 +971,8 @@ TEST_F(FpySequencerTester, fpext) {
 }
 
 TEST_F(FpySequencerTester, fptosi) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     F64 src = 123.123;
     I64 expected = static_cast<I64>(src);
 
@@ -874,6 +982,8 @@ TEST_F(FpySequencerTester, fptosi) {
 }
 
 TEST_F(FpySequencerTester, fptosi_saturates) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     // saturating conversion: NaN -> 0, out-of-range clamps to I64 min/max
     tester_push<F64>(std::numeric_limits<F64>::quiet_NaN());
     ASSERT_EQ(tester_op_fptosi(), DirectiveError::NO_ERROR);
@@ -902,6 +1012,8 @@ TEST_F(FpySequencerTester, fptosi_saturates) {
 }
 
 TEST_F(FpySequencerTester, sitofp) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     I64 src = 123;
     F64 expected = static_cast<F64>(src);
 
@@ -911,6 +1023,8 @@ TEST_F(FpySequencerTester, sitofp) {
 }
 
 TEST_F(FpySequencerTester, fptoui) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     F64 src = 123.123;
     U64 expected = static_cast<U64>(src);
 
@@ -920,6 +1034,8 @@ TEST_F(FpySequencerTester, fptoui) {
 }
 
 TEST_F(FpySequencerTester, fptoui_saturates) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     // saturating conversion: NaN -> 0, negatives clamp to 0, out-of-range
     // clamps to U64 max
     tester_push<F64>(std::numeric_limits<F64>::quiet_NaN());
@@ -944,6 +1060,8 @@ TEST_F(FpySequencerTester, fptoui_saturates) {
 }
 
 TEST_F(FpySequencerTester, uitofp) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     U64 src = 123;
     F64 expected = static_cast<F64>(src);
 
@@ -953,6 +1071,8 @@ TEST_F(FpySequencerTester, uitofp) {
 }
 
 TEST_F(FpySequencerTester, add) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(100);
     tester_push<I64>(23);
     ASSERT_EQ(tester_op_add(), DirectiveError::NO_ERROR);
@@ -960,6 +1080,8 @@ TEST_F(FpySequencerTester, add) {
 }
 
 TEST_F(FpySequencerTester, sub) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(150);
     tester_push<I64>(27);
     ASSERT_EQ(tester_op_sub(), DirectiveError::NO_ERROR);
@@ -967,6 +1089,8 @@ TEST_F(FpySequencerTester, sub) {
 }
 
 TEST_F(FpySequencerTester, mul) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(41);
     tester_push<I64>(3);
     ASSERT_EQ(tester_op_mul(), DirectiveError::NO_ERROR);
@@ -974,6 +1098,8 @@ TEST_F(FpySequencerTester, mul) {
 }
 
 TEST_F(FpySequencerTester, udiv) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(246);
     tester_push<U64>(2);
     ASSERT_EQ(tester_op_udiv(), DirectiveError::NO_ERROR);
@@ -981,6 +1107,8 @@ TEST_F(FpySequencerTester, udiv) {
 }
 
 TEST_F(FpySequencerTester, sdiv) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-246);
     tester_push<I64>(-2);
     ASSERT_EQ(tester_op_sdiv(), DirectiveError::NO_ERROR);
@@ -988,6 +1116,8 @@ TEST_F(FpySequencerTester, sdiv) {
 }
 
 TEST_F(FpySequencerTester, sdiv_floors_toward_negative_infinity) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // Fpy // floors (Python semantics); C++ / truncates toward zero and
     // rounds negative inexact quotients the wrong way
     tester_push<I64>(-7);
@@ -1013,6 +1143,8 @@ TEST_F(FpySequencerTester, sdiv_floors_toward_negative_infinity) {
 }
 
 TEST_F(FpySequencerTester, sdiv_int_min_by_minus_one_overflows) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // the one signed division that can overflow: |I64 min / -1| = 2^63
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(-1);
@@ -1020,6 +1152,8 @@ TEST_F(FpySequencerTester, sdiv_int_min_by_minus_one_overflows) {
 }
 
 TEST_F(FpySequencerTester, umod) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(123);
     tester_push<U64>(10);
     ASSERT_EQ(tester_op_umod(), DirectiveError::NO_ERROR);
@@ -1027,6 +1161,8 @@ TEST_F(FpySequencerTester, umod) {
 }
 
 TEST_F(FpySequencerTester, smod) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-7);
     tester_push<I64>(-3);
     ASSERT_EQ(tester_op_smod(), DirectiveError::NO_ERROR);
@@ -1034,6 +1170,8 @@ TEST_F(FpySequencerTester, smod) {
 }
 
 TEST_F(FpySequencerTester, fadd) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(100.5);
     tester_push<F64>(22.5);
     ASSERT_EQ(tester_op_fadd(), DirectiveError::NO_ERROR);
@@ -1041,6 +1179,8 @@ TEST_F(FpySequencerTester, fadd) {
 }
 
 TEST_F(FpySequencerTester, fsub) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(150.5);
     tester_push<F64>(27.5);
     ASSERT_EQ(tester_op_fsub(), DirectiveError::NO_ERROR);
@@ -1048,6 +1188,8 @@ TEST_F(FpySequencerTester, fsub) {
 }
 
 TEST_F(FpySequencerTester, fmul) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(41.0);
     tester_push<F64>(3.0);
     ASSERT_EQ(tester_op_fmul(), DirectiveError::NO_ERROR);
@@ -1055,6 +1197,8 @@ TEST_F(FpySequencerTester, fmul) {
 }
 
 TEST_F(FpySequencerTester, fdiv) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(246.0);
     tester_push<F64>(2.0);
     ASSERT_EQ(tester_op_fdiv(), DirectiveError::NO_ERROR);
@@ -1062,6 +1206,8 @@ TEST_F(FpySequencerTester, fdiv) {
 }
 
 TEST_F(FpySequencerTester, fpow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(3.0);
     tester_push<F64>(2.0);
     ASSERT_EQ(tester_op_fpow(), DirectiveError::NO_ERROR);
@@ -1069,11 +1215,15 @@ TEST_F(FpySequencerTester, fpow) {
 }
 
 TEST_F(FpySequencerTester, flog) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(2.718281828459045);  // e
     ASSERT_EQ(tester_op_flog(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<F64>(), 1.0);
 }
 TEST_F(FpySequencerTester, fmod) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(-8.5);
     tester_push<F64>(-2.5);
     ASSERT_EQ(tester_op_fmod(), DirectiveError::NO_ERROR);
@@ -1081,6 +1231,8 @@ TEST_F(FpySequencerTester, fmod) {
 }
 
 TEST_F(FpySequencerTester, fmod_exact_multiple_zero_sign) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // Python float %: a zero result takes the divisor's sign
     tester_push<F64>(2.0);
     tester_push<F64>(-1.0);
@@ -1098,6 +1250,8 @@ TEST_F(FpySequencerTester, fmod_exact_multiple_zero_sign) {
 }
 
 TEST_F(FpySequencerTester, ffloor) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(7.5);
     ASSERT_EQ(tester_op_ffloor(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<F64>(), 7.0);
@@ -1112,6 +1266,8 @@ TEST_F(FpySequencerTester, ffloor) {
 }
 
 TEST_F(FpySequencerTester, ffloor_preserves_zero_sign) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(-0.0);
     ASSERT_EQ(tester_op_ffloor(), DirectiveError::NO_ERROR);
     F64 res = tester_pop<F64>();
@@ -1125,6 +1281,8 @@ TEST_F(FpySequencerTester, ffloor_preserves_zero_sign) {
 }
 
 TEST_F(FpySequencerTester, ffloor_inf_nan_passthrough) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(std::numeric_limits<F64>::infinity());
     ASSERT_EQ(tester_op_ffloor(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<F64>(), std::numeric_limits<F64>::infinity());
@@ -1137,6 +1295,8 @@ TEST_F(FpySequencerTester, ffloor_inf_nan_passthrough) {
 }
 
 TEST_F(FpySequencerTester, iabs) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-5);
     ASSERT_EQ(tester_op_iabs(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<I64>(), 5);
@@ -1149,12 +1309,16 @@ TEST_F(FpySequencerTester, iabs) {
 }
 
 TEST_F(FpySequencerTester, iabs_int_min_overflows) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // abs(I64 min) is not representable in I64
     tester_push<I64>(std::numeric_limits<I64>::min());
     ASSERT_EQ(tester_op_iabs(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 
 TEST_F(FpySequencerTester, fabs) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(-2.5);
     ASSERT_EQ(tester_op_fabs(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<F64>(), 2.5);
@@ -1164,6 +1328,8 @@ TEST_F(FpySequencerTester, fabs) {
 }
 
 TEST_F(FpySequencerTester, fabs_clears_zero_sign) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(-0.0);
     ASSERT_EQ(tester_op_fabs(), DirectiveError::NO_ERROR);
     F64 res = tester_pop<F64>();
@@ -1172,6 +1338,8 @@ TEST_F(FpySequencerTester, fabs_clears_zero_sign) {
 }
 
 TEST_F(FpySequencerTester, fabs_inf_nan) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<F64>(-std::numeric_limits<F64>::infinity());
     ASSERT_EQ(tester_op_fabs(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<F64>(), std::numeric_limits<F64>::infinity());
@@ -1181,18 +1349,24 @@ TEST_F(FpySequencerTester, fabs_inf_nan) {
 }
 
 TEST_F(FpySequencerTester, ffloor_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ffloor(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U32>(0);
     ASSERT_EQ(tester_op_ffloor(), DirectiveError::STACK_UNDERFLOW);
 }
 
 TEST_F(FpySequencerTester, iabs_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_iabs(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U32>(0);
     ASSERT_EQ(tester_op_iabs(), DirectiveError::STACK_UNDERFLOW);
 }
 
 TEST_F(FpySequencerTester, fabs_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fabs(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U32>(0);
     ASSERT_EQ(tester_op_fabs(), DirectiveError::STACK_UNDERFLOW);
@@ -1205,6 +1379,8 @@ TEST_F(FpySequencerTester, fabs_underflow) {
 
 // --- or / and (need 2x U8) ---
 TEST_F(FpySequencerTester, or_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // empty stack
     ASSERT_EQ(tester_op_or(), DirectiveError::STACK_UNDERFLOW);
     // only one operand
@@ -1212,6 +1388,8 @@ TEST_F(FpySequencerTester, or_underflow) {
     ASSERT_EQ(tester_op_or(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, and_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_and(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U8>(1);
     ASSERT_EQ(tester_op_and(), DirectiveError::STACK_UNDERFLOW);
@@ -1219,11 +1397,15 @@ TEST_F(FpySequencerTester, and_underflow) {
 
 // --- ieq / ine (need 2x I64) ---
 TEST_F(FpySequencerTester, ieq_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ieq(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_ieq(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, ine_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ine(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_ine(), DirectiveError::STACK_UNDERFLOW);
@@ -1231,21 +1413,29 @@ TEST_F(FpySequencerTester, ine_underflow) {
 
 // --- unsigned comparisons (need 2x U64) ---
 TEST_F(FpySequencerTester, ult_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ult(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U64>(1);
     ASSERT_EQ(tester_op_ult(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, ule_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ule(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U64>(1);
     ASSERT_EQ(tester_op_ule(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, ugt_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ugt(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U64>(1);
     ASSERT_EQ(tester_op_ugt(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, uge_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_uge(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U64>(1);
     ASSERT_EQ(tester_op_uge(), DirectiveError::STACK_UNDERFLOW);
@@ -1253,21 +1443,29 @@ TEST_F(FpySequencerTester, uge_underflow) {
 
 // --- signed comparisons (need 2x I64) ---
 TEST_F(FpySequencerTester, slt_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_slt(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_slt(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, sle_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_sle(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_sle(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, sgt_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_sgt(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_sgt(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, sge_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_sge(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_sge(), DirectiveError::STACK_UNDERFLOW);
@@ -1275,31 +1473,43 @@ TEST_F(FpySequencerTester, sge_underflow) {
 
 // --- float comparisons (need 2x F64) ---
 TEST_F(FpySequencerTester, feq_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_feq(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_feq(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fne_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fne(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fne(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, flt_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_flt(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_flt(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fle_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fle(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fle(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fgt_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fgt(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fgt(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fge_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fge(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fge(), DirectiveError::STACK_UNDERFLOW);
@@ -1307,26 +1517,36 @@ TEST_F(FpySequencerTester, fge_underflow) {
 
 // --- integer arithmetic (need 2x I64) ---
 TEST_F(FpySequencerTester, add_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_add(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_add(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, sub_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_sub(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_sub(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, mul_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_mul(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_mul(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, sdiv_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_sdiv(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_sdiv(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, smod_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_smod(), DirectiveError::STACK_UNDERFLOW);
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_smod(), DirectiveError::STACK_UNDERFLOW);
@@ -1334,11 +1554,15 @@ TEST_F(FpySequencerTester, smod_underflow) {
 
 // --- unsigned arithmetic (need 2x U64) ---
 TEST_F(FpySequencerTester, udiv_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_udiv(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U64>(1);
     ASSERT_EQ(tester_op_udiv(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, umod_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_umod(), DirectiveError::STACK_UNDERFLOW);
     tester_push<U64>(1);
     ASSERT_EQ(tester_op_umod(), DirectiveError::STACK_UNDERFLOW);
@@ -1346,31 +1570,43 @@ TEST_F(FpySequencerTester, umod_underflow) {
 
 // --- float arithmetic (need 2x F64) ---
 TEST_F(FpySequencerTester, fadd_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fadd(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fadd(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fsub_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fsub(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fsub(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fmul_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fmul(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fmul(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fdiv_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fdiv(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fdiv(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fpow_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fpow(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fpow(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fmod_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fmod(), DirectiveError::STACK_UNDERFLOW);
     tester_push<F64>(1.0);
     ASSERT_EQ(tester_op_fmod(), DirectiveError::STACK_UNDERFLOW);
@@ -1382,54 +1618,196 @@ TEST_F(FpySequencerTester, fmod_underflow) {
 // ======================================================================
 
 TEST_F(FpySequencerTester, not_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_not(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fpext_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fpext(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fptrunc_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fptrunc(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fptosi_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fptosi(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, sitofp_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_sitofp(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, fptoui_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_fptoui(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, uitofp_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_uitofp(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, flog_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_flog(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, siext_8_64_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_siext_8_64(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, siext_16_64_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_siext_16_64(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, siext_32_64_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_siext_32_64(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, ziext_8_64_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ziext_8_64(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, ziext_16_64_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ziext_16_64(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, ziext_32_64_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_ziext_32_64(), DirectiveError::STACK_UNDERFLOW);
 }
+
+// ======================================================================
+// Widening op stack overflow tests (fpext, siext, ziext). These pop a
+// narrow value and push a wider one, so with the narrow operand at the top
+// of a full stack the result does not fit. The op must report
+// STACK_OVERFLOW and leave the stack unchanged rather than assert.
+// ======================================================================
+
+TEST_F(FpySequencerTester, fpext_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(F32);
+    tester_push<F32>(1.5f);
+    ASSERT_EQ(tester_op_fpext(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<F32>(), 1.5f);
+
+    // Exactly enough room for the wider result succeeds
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(F64);
+    tester_push<F32>(1.5f);
+    ASSERT_EQ(tester_op_fpext(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<F64>(), 1.5);
+}
+TEST_F(FpySequencerTester, siext_8_64_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(I8);
+    tester_push<I8>(-42);
+    ASSERT_EQ(tester_op_siext_8_64(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<I8>(), -42);
+
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(I64);
+    tester_push<I8>(-42);
+    ASSERT_EQ(tester_op_siext_8_64(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<I64>(), -42);
+}
+TEST_F(FpySequencerTester, siext_16_64_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(I16);
+    tester_push<I16>(-1000);
+    ASSERT_EQ(tester_op_siext_16_64(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<I16>(), -1000);
+
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(I64);
+    tester_push<I16>(-1000);
+    ASSERT_EQ(tester_op_siext_16_64(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<I64>(), -1000);
+}
+TEST_F(FpySequencerTester, siext_32_64_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(I32);
+    tester_push<I32>(-100000);
+    ASSERT_EQ(tester_op_siext_32_64(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<I32>(), -100000);
+
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(I64);
+    tester_push<I32>(-100000);
+    ASSERT_EQ(tester_op_siext_32_64(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<I64>(), -100000);
+}
+TEST_F(FpySequencerTester, ziext_8_64_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(U8);
+    tester_push<U8>(200);
+    ASSERT_EQ(tester_op_ziext_8_64(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<U8>(), 200);
+
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(U64);
+    tester_push<U8>(200);
+    ASSERT_EQ(tester_op_ziext_8_64(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<U64>(), 200);
+}
+TEST_F(FpySequencerTester, ziext_16_64_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(U16);
+    tester_push<U16>(60000);
+    ASSERT_EQ(tester_op_ziext_16_64(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<U16>(), 60000);
+
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(U64);
+    tester_push<U16>(60000);
+    ASSERT_EQ(tester_op_ziext_16_64(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<U64>(), 60000);
+}
+TEST_F(FpySequencerTester, ziext_32_64_overflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(U32);
+    tester_push<U32>(4000000000U);
+    ASSERT_EQ(tester_op_ziext_32_64(), DirectiveError::STACK_OVERFLOW);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, Fpy::MAX_STACK_SIZE);
+    ASSERT_EQ(tester_pop<U32>(), 4000000000U);
+
+    tester_get_m_runtime_ptr()->stack.size = Fpy::MAX_STACK_SIZE - sizeof(U64);
+    tester_push<U32>(4000000000U);
+    ASSERT_EQ(tester_op_ziext_32_64(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<U64>(), 4000000000U);
+}
 TEST_F(FpySequencerTester, itrunc_64_8_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_itrunc_64_8(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, itrunc_64_16_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_itrunc_64_16(), DirectiveError::STACK_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, itrunc_64_32_underflow) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     ASSERT_EQ(tester_op_itrunc_64_32(), DirectiveError::STACK_UNDERFLOW);
 }
 
@@ -1439,11 +1817,15 @@ TEST_F(FpySequencerTester, itrunc_64_32_underflow) {
 
 // --- add overflow/underflow ---
 TEST_F(FpySequencerTester, add_overflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::max());
     tester_push<I64>(1);
     ASSERT_EQ(tester_op_add(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, add_arithmetic_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(-1);
     ASSERT_EQ(tester_op_add(), DirectiveError::ARITHMETIC_UNDERFLOW);
@@ -1451,12 +1833,29 @@ TEST_F(FpySequencerTester, add_arithmetic_underflow) {
 
 // --- sub overflow/underflow ---
 TEST_F(FpySequencerTester, sub_overflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // lhs positive, rhs negative: lhs - rhs overflows
     tester_push<I64>(std::numeric_limits<I64>::max());
     tester_push<I64>(-1);
     ASSERT_EQ(tester_op_sub(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
+TEST_F(FpySequencerTester, sub_overflow_lhs_zero) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
+    // lhs zero, rhs most negative: 0 - rhs overflows (nasa/fprime#6501)
+    tester_push<I64>(0);
+    tester_push<I64>(std::numeric_limits<I64>::min());
+    ASSERT_EQ(tester_op_sub(), DirectiveError::ARITHMETIC_OVERFLOW);
+    // lhs zero, rhs one above the most negative: the result is the largest value
+    tester_push<I64>(0);
+    tester_push<I64>(std::numeric_limits<I64>::min() + 1);
+    ASSERT_EQ(tester_op_sub(), DirectiveError::NO_ERROR);
+    ASSERT_EQ(tester_pop<I64>(), std::numeric_limits<I64>::max());
+}
 TEST_F(FpySequencerTester, sub_arithmetic_underflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // lhs negative, rhs positive: lhs - rhs underflows
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(1);
@@ -1465,42 +1864,58 @@ TEST_F(FpySequencerTester, sub_arithmetic_underflow) {
 
 // --- mul overflow (both positive, both negative) and underflow (mixed signs) ---
 TEST_F(FpySequencerTester, mul_overflow_pos_pos) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::max());
     tester_push<I64>(2);
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_overflow_neg_neg) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::min() / 2 - 1);
     tester_push<I64>(-3);
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 // I64 min has no positive counterpart, so any negation-based guard misses these cases
 TEST_F(FpySequencerTester, mul_overflow_min_neg_one) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(-1);
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_overflow_neg_one_min) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-1);
     tester_push<I64>(std::numeric_limits<I64>::min());
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_overflow_min_neg_two) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(-2);
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_overflow_neg_two_min) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-2);
     tester_push<I64>(std::numeric_limits<I64>::min());
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_overflow_min_min) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(std::numeric_limits<I64>::min());
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_neg_neg_boundary_ok) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // (-3037000499)^2 = 9223372030926249001, the largest both-negative square within I64 max
     tester_push<I64>(-3037000499LL);
     tester_push<I64>(-3037000499LL);
@@ -1508,24 +1923,32 @@ TEST_F(FpySequencerTester, mul_neg_neg_boundary_ok) {
     ASSERT_EQ(tester_pop<I64>(), 9223372030926249001LL);
 }
 TEST_F(FpySequencerTester, mul_neg_neg_boundary_overflow) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // (-3037000500)^2 = 9223372037000250000, just above I64 max
     tester_push<I64>(-3037000500LL);
     tester_push<I64>(-3037000500LL);
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_OVERFLOW);
 }
 TEST_F(FpySequencerTester, mul_neg_one_neg_one) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(-1);
     tester_push<I64>(-1);
     ASSERT_EQ(tester_op_mul(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<I64>(), 1);
 }
 TEST_F(FpySequencerTester, mul_underflow_neg_pos) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // lhs negative, rhs positive
     tester_push<I64>(std::numeric_limits<I64>::min());
     tester_push<I64>(2);
     ASSERT_EQ(tester_op_mul(), DirectiveError::ARITHMETIC_UNDERFLOW);
 }
 TEST_F(FpySequencerTester, mul_underflow_pos_neg) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // lhs positive, rhs negative
     tester_push<I64>(std::numeric_limits<I64>::max());
     tester_push<I64>(-2);
@@ -1537,26 +1960,36 @@ TEST_F(FpySequencerTester, mul_underflow_pos_neg) {
 // ======================================================================
 
 TEST_F(FpySequencerTester, udiv_domain_error) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(42);
     tester_push<U64>(0);
     ASSERT_EQ(tester_op_udiv(), DirectiveError::DOMAIN_ERROR);
 }
 TEST_F(FpySequencerTester, sdiv_domain_error) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(42);
     tester_push<I64>(0);
     ASSERT_EQ(tester_op_sdiv(), DirectiveError::DOMAIN_ERROR);
 }
 TEST_F(FpySequencerTester, umod_domain_error) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(42);
     tester_push<U64>(0);
     ASSERT_EQ(tester_op_umod(), DirectiveError::DOMAIN_ERROR);
 }
 TEST_F(FpySequencerTester, smod_domain_error) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I64>(42);
     tester_push<I64>(0);
     ASSERT_EQ(tester_op_smod(), DirectiveError::DOMAIN_ERROR);
 }
 TEST_F(FpySequencerTester, smod_int_min_by_minus_one_is_zero) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // I64 min % -1 is 0, the mathematical remainder (matching wasm i64.rem_s);
     // the C++ expression is UB (SIGFPE on x86) and must be special-cased
     tester_push<I64>(std::numeric_limits<I64>::min());
@@ -1565,6 +1998,8 @@ TEST_F(FpySequencerTester, smod_int_min_by_minus_one_is_zero) {
     ASSERT_EQ(tester_pop<I64>(), 0);
 }
 TEST_F(FpySequencerTester, flog_domain_error) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // log(0) is undefined
     tester_push<F64>(0.0);
     ASSERT_EQ(tester_op_flog(), DirectiveError::DOMAIN_ERROR);
@@ -1573,6 +2008,8 @@ TEST_F(FpySequencerTester, flog_domain_error) {
     ASSERT_EQ(tester_op_flog(), DirectiveError::DOMAIN_ERROR);
 }
 TEST_F(FpySequencerTester, fmod_zero_divisor_yields_nan) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // A zero divisor is not an error for floats; the result is NaN, matching Rust and C#.
     tester_push<F64>(1.0);
     tester_push<F64>(0.0);
@@ -1587,6 +2024,8 @@ TEST_F(FpySequencerTester, fmod_zero_divisor_yields_nan) {
 // ======================================================================
 
 TEST_F(FpySequencerTester, smod_python_adjustment_pos_remainder_neg_divisor) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // C++: 7 % -3 = 1 (positive remainder, negative divisor)
     // Python: 7 % -3 = -2 (adjusted: 1 + (-3) = -2)
     tester_push<I64>(7);
@@ -1595,6 +2034,8 @@ TEST_F(FpySequencerTester, smod_python_adjustment_pos_remainder_neg_divisor) {
     ASSERT_EQ(tester_pop<I64>(), -2);
 }
 TEST_F(FpySequencerTester, smod_python_adjustment_neg_remainder_pos_divisor) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // C++: -7 % 3 = -1 (negative remainder, positive divisor)
     // Python: -7 % 3 = 2 (adjusted: -1 + 3 = 2)
     tester_push<I64>(-7);
@@ -1608,6 +2049,8 @@ TEST_F(FpySequencerTester, smod_python_adjustment_neg_remainder_pos_divisor) {
 // ======================================================================
 
 TEST_F(FpySequencerTester, fmod_python_adjustment_pos_remainder_neg_divisor) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // frem: fmod(7.5, -2.5) = 0.0... take a case with a nonzero remainder.
     // frem: fmod(7.0, -3.0) = 1.0 (positive remainder, negative divisor)
     // Python: 7.0 % -3.0 = -2.0 (adjusted: 1.0 + (-3.0) = -2.0)
@@ -1617,6 +2060,8 @@ TEST_F(FpySequencerTester, fmod_python_adjustment_pos_remainder_neg_divisor) {
     ASSERT_EQ(tester_pop<F64>(), -2.0);
 }
 TEST_F(FpySequencerTester, fmod_python_adjustment_neg_remainder_pos_divisor) {
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-021");
     // frem: fmod(-7.0, 3.0) = -1.0 (negative remainder, positive divisor)
     // Python: -7.0 % 3.0 = 2.0 (adjusted: -1.0 + 3.0 = 2.0)
     tester_push<F64>(-7.0);
@@ -1626,6 +2071,8 @@ TEST_F(FpySequencerTester, fmod_python_adjustment_neg_remainder_pos_divisor) {
 }
 
 TEST_F(FpySequencerTester, exit) {
+    REQUIREMENT("FPY-SEQ-016");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_ExitDirective directive;
     DirectiveError err = DirectiveError::NO_ERROR;
     tester_get_m_sequenceObj_ptr()->get_header().set_statementCount(123);
@@ -1652,6 +2099,8 @@ TEST_F(FpySequencerTester, exit) {
 }
 
 TEST_F(FpySequencerTester, discard) {
+    REQUIREMENT("FPY-SEQ-006");
+    REQUIREMENT("FPY-SEQ-021");
     // Test discarding 4 bytes
     tester_push<U32>(0x12345678);
     FpySequencer_DiscardDirective directive(4);
@@ -1670,6 +2119,9 @@ TEST_F(FpySequencerTester, discard) {
 }
 
 TEST_F(FpySequencerTester, stackCmd) {
+    REQUIREMENT("FPY-SEQ-010");
+    REQUIREMENT("FPY-SEQ-013");
+    REQUIREMENT("FPY-SEQ-021");
     // Test valid command
     tester_push<U32>(0x12345678);    // Args
     tester_push<FwOpcodeType>(123);  // Opcode
@@ -1700,6 +2152,9 @@ TEST_F(FpySequencerTester, stackCmd) {
 }
 
 TEST_F(FpySequencerTester, stackCmdPushOverflow) {
+    REQUIREMENT("FPY-SEQ-010");
+    REQUIREMENT("FPY-SEQ-013");
+    REQUIREMENT("FPY-SEQ-021");
     // Post-pop overflow check in stackCmd_directiveHandler: after the opcode and args are
     // popped there must be room to push the cmd response code when the command completes.
     // Old form: (Fpy::MAX_STACK_SIZE - sizeof(Fw::CmdResponse::SerialType) < stack.size)
@@ -1728,6 +2183,7 @@ TEST_F(FpySequencerTester, stackCmdPushOverflow) {
 }
 
 TEST_F(FpySequencerTester, memCmp) {
+    REQUIREMENT("FPY-SEQ-021");
     // Test equal memory blocks
     tester_push<U32>(0x12345678);
     tester_push<U32>(0x12345678);
@@ -1766,6 +2222,7 @@ TEST_F(FpySequencerTester, memCmp) {
 }
 
 TEST_F(FpySequencerTester, pushTime) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PushTimeDirective directive;
     DirectiveError err = DirectiveError::NO_ERROR;
     Fw::Time testTime(TimeBase::TB_WORKSTATION_TIME, 0, 100, 100);
@@ -1799,6 +2256,7 @@ TEST_F(FpySequencerTester, pushTime) {
 }
 
 TEST_F(FpySequencerTester, pushRand) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PushRandDirective directive;
     DirectiveError err = DirectiveError::NO_ERROR;
     Fw::Time testTime(TimeBase::TB_WORKSTATION_TIME, 7, 123, 456);
@@ -1837,6 +2295,7 @@ TEST_F(FpySequencerTester, pushRand) {
 }
 
 TEST_F(FpySequencerTester, setSeed) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_SetSeedDirective directive;
     DirectiveError err = DirectiveError::NO_ERROR;
     const U32 testSeed = 123456789U;
@@ -1863,6 +2322,8 @@ TEST_F(FpySequencerTester, setSeed) {
 }
 
 TEST_F(FpySequencerTester, getField) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_GetFieldDirective directive(4, 2);  // parent size 3, member size 2
     tester_push<U8>(123);
     tester_push<U8>(45);
@@ -1936,6 +2397,8 @@ TEST_F(FpySequencerTester, getField) {
 }
 
 TEST_F(FpySequencerTester, storeRel) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     // Test storing 2 bytes at offset 4 from stack_frame_start
     FpySequencer_StoreRelDirective directive(2);  // size = 2
     tester_get_m_runtime_ptr()->stack.size = 10;
@@ -2004,6 +2467,7 @@ TEST_F(FpySequencerTester, storeRel) {
 }
 
 TEST_F(FpySequencerTester, peek) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_PeekDirective directive(0);
     // start by testing without pushing args to stack
     DirectiveError err = DirectiveError::NO_ERROR;
@@ -2104,6 +2568,8 @@ TEST_F(FpySequencerTester, peek) {
 }
 
 TEST_F(FpySequencerTester, call) {
+    REQUIREMENT("FPY-SEQ-005");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up a basic call scenario
     FpySequencer_CallDirective directive(0);  // empty U8 placeholder, target is popped from stack
     tester_get_m_runtime_ptr()->stack.size = 0;
@@ -2160,6 +2626,8 @@ TEST_F(FpySequencerTester, call) {
 }
 
 TEST_F(FpySequencerTester, returnDirective) {
+    REQUIREMENT("FPY-SEQ-005");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up a return scenario
     FpySequencer_ReturnDirective directive(4, 8);  // return_val_size = 4, call_args_size = 8
 
@@ -2302,6 +2770,8 @@ TEST_F(FpySequencerTester, returnDirective) {
 }
 
 TEST_F(FpySequencerTester, loadAbs) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up a load abs scenario
     FpySequencer_LoadAbsDirective directive(4, 2);  // globalOffset = 4, size = 2
 
@@ -2343,6 +2813,8 @@ TEST_F(FpySequencerTester, loadAbs) {
 }
 
 TEST_F(FpySequencerTester, storeAbs) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up a store abs scenario
     FpySequencer_StoreAbsDirective directive(2);  // size = 2
 
@@ -2392,6 +2864,8 @@ TEST_F(FpySequencerTester, storeAbs) {
 }
 
 TEST_F(FpySequencerTester, storeAbsConstOffset) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up a store abs const offset scenario
     FpySequencer_StoreAbsConstOffsetDirective directive(4, 2);  // globalOffset = 4, size = 2
 
@@ -2438,6 +2912,8 @@ TEST_F(FpySequencerTester, storeAbsConstOffset) {
 }
 
 TEST_F(FpySequencerTester, checkShouldWakeMismatchBase) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
     Fw::Time testTime(TimeBase::TB_WORKSTATION_TIME, 0, 100, 100);
     setTestTime(testTime);
     tester_get_m_runtime_ptr()->wakeupTime = Fw::Time(TimeBase::TB_DONT_CARE, 0, 100, 100);
@@ -2446,6 +2922,8 @@ TEST_F(FpySequencerTester, checkShouldWakeMismatchBase) {
 }
 
 TEST_F(FpySequencerTester, checkShouldWakeMismatchContext) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
     Fw::Time testTime(TimeBase::TB_WORKSTATION_TIME, 0, 100, 100);
     setTestTime(testTime);
     tester_get_m_runtime_ptr()->wakeupTime = Fw::Time(TimeBase::TB_WORKSTATION_TIME, 10, 100, 100);
@@ -2454,6 +2932,8 @@ TEST_F(FpySequencerTester, checkShouldWakeMismatchContext) {
 }
 
 TEST_F(FpySequencerTester, checkShouldWake) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
     Fw::Time testTime(TimeBase::TB_WORKSTATION_TIME, 0, 100, 100);
     setTestTime(testTime);
 
@@ -2556,6 +3036,7 @@ TEST_F(FpySequencerTester, checkStatementTimeoutMismatchContext) {
 }
 
 TEST_F(FpySequencerTester, cmd_RUN) {
+    REQUIREMENT("FPY-SEQ-012");
     allocMem();
     add_NO_OP();
     writeToFile("test.bin");
@@ -2573,6 +3054,8 @@ TEST_F(FpySequencerTester, cmd_RUN) {
     ASSERT_CMD_RESPONSE(0, Svc::FpySequencerTester::get_OPCODE_RUN(), 0, Fw::CmdResponse::OK);
     ASSERT_from_seqDoneOut_SIZE(1);
     ASSERT_from_seqDoneOut(0, 0, 0, Fw::CmdResponse::OK);
+    ASSERT_EQ(tester_get_m_tlm_ptr()->sequencesSucceeded, 1u);
+    ASSERT_EQ(tester_get_m_tlm_ptr()->sequencesFailed, 0u);
     this->clearHistory();
 
     sendCmd_RUN(0, 0, Fw::String("test.bin"), BlockState::NO_BLOCK);
@@ -2588,6 +3071,8 @@ TEST_F(FpySequencerTester, cmd_RUN) {
     ASSERT_CMD_RESPONSE_SIZE(1);
     ASSERT_from_seqDoneOut_SIZE(1);
     ASSERT_from_seqDoneOut(0, 0, 0, Fw::CmdResponse::OK);
+    ASSERT_EQ(tester_get_m_tlm_ptr()->sequencesSucceeded, 2u);
+    ASSERT_EQ(tester_get_m_tlm_ptr()->sequencesFailed, 0u);
 
     this->clearHistory();
 
@@ -2601,6 +3086,8 @@ TEST_F(FpySequencerTester, cmd_RUN) {
     ASSERT_CMD_RESPONSE(0, Svc::FpySequencerTester::get_OPCODE_RUN(), 0, Fw::CmdResponse::EXECUTION_ERROR);
     ASSERT_from_seqDoneOut_SIZE(1);
     ASSERT_from_seqDoneOut(0, 0, 0, Fw::CmdResponse::EXECUTION_ERROR);
+    ASSERT_EQ(tester_get_m_tlm_ptr()->sequencesFailed, 1u);
+    ASSERT_EQ(tester_get_m_tlm_ptr()->sequencesSucceeded, 2u);
 
     this->clearHistory();
 
@@ -2614,6 +3101,8 @@ TEST_F(FpySequencerTester, cmd_RUN) {
 }
 
 TEST_F(FpySequencerTester, cmd_RUN_ARGS) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     addArgumentSpec("arg1", "U32", sizeof(U32));
     addArgumentSpec("arg2", "U32", sizeof(U32));
@@ -2656,6 +3145,8 @@ TEST_F(FpySequencerTester, cmd_RUN_ARGS) {
 }
 
 TEST_F(FpySequencerTester, cmd_RUN_ARGS_oversized) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     add_NO_OP();
     writeToFile("test.bin");
@@ -2678,6 +3169,8 @@ TEST_F(FpySequencerTester, cmd_RUN_ARGS_oversized) {
 }
 
 TEST_F(FpySequencerTester, cmd_RUN_ARGS_residual_stack) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     addArgumentSpec("arg1", "U32", sizeof(U32));
     add_DISCARD(sizeof(U32));
@@ -2727,6 +3220,7 @@ TEST_F(FpySequencerTester, isRunningState) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE) {
+    REQUIREMENT("FPY-SEQ-012");
     sendCmd_VALIDATE(0, 0, Fw::String("invalid seq"));
     // should try validating, then go to idle cuz it failed
     dispatchUntilState(State::VALIDATING);
@@ -2755,6 +3249,7 @@ TEST_F(FpySequencerTester, cmd_VALIDATE) {
 }
 
 TEST_F(FpySequencerTester, cmd_RUN_VALIDATED) {
+    REQUIREMENT("FPY-SEQ-012");
     // should fail because in idle
     this->tester_setState(State::IDLE);
     sendCmd_RUN_VALIDATED(0, 0, BlockState::NO_BLOCK);
@@ -2793,6 +3288,8 @@ TEST_F(FpySequencerTester, cmd_RUN_VALIDATED) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     addArgumentSpec("arg1", "U32", sizeof(U32));
     addArgumentSpec("arg2", "U32", sizeof(U32));
@@ -2860,6 +3357,8 @@ TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_oversized) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     add_NO_OP();
     writeToFile("test.bin");
@@ -2881,6 +3380,8 @@ TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_oversized) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_spec_exceeds_stack_limit) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     // arg specs whose total size exceeds the stack limit
     addArgumentSpec("arg1", "bytes", Fpy::MAX_STACK_SIZE / 2 + 1);
@@ -2901,6 +3402,8 @@ TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_spec_exceeds_stack_limit) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_zero_length_arg_name) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     clearSeq();
 
@@ -2928,6 +3431,8 @@ TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_zero_length_arg_name) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_zero_length_type_name) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     clearSeq();
 
@@ -2955,6 +3460,8 @@ TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_zero_length_type_name) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_max_length_strings) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     clearSeq();
 
@@ -2989,6 +3496,8 @@ TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_max_length_strings) {
 }
 
 TEST_F(FpySequencerTester, cmd_VALIDATE_ARGS_size_mismatch) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     clearSeq();
 
@@ -3237,6 +3746,7 @@ TEST_F(FpySequencerTester, cmd_DUMP_STACK_TO_FILE) {
 }
 
 TEST_F(FpySequencerTester, readHeader) {
+    REQUIREMENT("FPY-SEQ-012");
     U8 seqBuf[Fpy::Header::SERIALIZED_SIZE] = {0};
     tester_get_m_sequenceBuffer_ptr()->setExtBuffer(seqBuf, sizeof(seqBuf));
     Fpy::Header header;
@@ -3282,6 +3792,7 @@ TEST_F(FpySequencerTester, readHeader) {
 }
 
 TEST_F(FpySequencerTester, readBody) {
+    REQUIREMENT("FPY-SEQ-012");
     FwSizeType argSpecSize = Fpy::MAX_SEQUENCE_ARG_COUNT * Fpy::ArgSpec::SERIALIZED_SIZE;
     FwSizeType stmtSize = Fpy::MAX_SEQUENCE_STATEMENT_COUNT * Fpy::Statement::SERIALIZED_SIZE;
 
@@ -3362,6 +3873,7 @@ TEST_F(FpySequencerTester, readBody) {
 }
 
 TEST_F(FpySequencerTester, readFooter) {
+    REQUIREMENT("FPY-SEQ-012");
     U8 data[Fpy::Footer::SERIALIZED_SIZE];
 
     tester_get_m_sequenceBuffer_ptr()->setExtBuffer(data, sizeof(data));
@@ -3386,6 +3898,7 @@ TEST_F(FpySequencerTester, readFooter) {
 }
 
 TEST_F(FpySequencerTester, readBytes) {
+    REQUIREMENT("FPY-SEQ-012");
     // no statements, just header and footer
     writeToFile("test.bin");
     U8 data[Fpy::Sequence::SERIALIZED_SIZE] = {0};
@@ -3421,6 +3934,7 @@ TEST_F(FpySequencerTester, readBytes) {
 }
 
 TEST_F(FpySequencerTester, validate) {
+    REQUIREMENT("FPY-SEQ-012");
     // nominal
     add_NO_OP();
     writeToFile("test.bin");
@@ -3483,6 +3997,7 @@ TEST_F(FpySequencerTester, validate) {
 }
 
 TEST_F(FpySequencerTester, seqBaseDir_resolvesPath) {
+    REQUIREMENT("FPY-SEQ-012");
     // a relative base dir should be prepended to the file name and the resolved
     // file should actually open and validate — m_sequenceFilePath (used by
     // tlm/events/file IO) should hold the fully resolved path
@@ -3508,6 +4023,7 @@ TEST_F(FpySequencerTester, seqBaseDir_resolvesPath) {
 }
 
 TEST_F(FpySequencerTester, seqBaseDir_resolvesAbsolutePath) {
+    REQUIREMENT("FPY-SEQ-012");
     // an absolute base dir should be prepended just the same, and the resolved
     // absolute path should open and validate. (the base dir must fit in the
     // SEQ_BASE_DIR param, FW_PARAM_STRING_MAX_SIZE, so use a short /tmp path)
@@ -3535,6 +4051,7 @@ TEST_F(FpySequencerTester, seqBaseDir_resolvesAbsolutePath) {
 }
 
 TEST_F(FpySequencerTester, seqBaseDir_emptyKeepsRawPath) {
+    REQUIREMENT("FPY-SEQ-012");
     // empty base dir — m_sequenceFilePath should be the raw user-provided path
     allocMem();
     add_NO_OP();
@@ -3554,6 +4071,7 @@ TEST_F(FpySequencerTester, seqBaseDir_emptyKeepsRawPath) {
 }
 
 TEST_F(FpySequencerTester, validate_emptySequenceFilePath) {
+    REQUIREMENT("FPY-SEQ-012");
     allocMem();
     paramSet_SEQ_BASE_DIR(Fw::ParamString(""), Fw::ParamValid::VALID);
     paramSend_SEQ_BASE_DIR(0, 0);
@@ -3571,6 +4089,7 @@ TEST_F(FpySequencerTester, validate_emptySequenceFilePath) {
 }
 
 TEST_F(FpySequencerTester, seqBaseDir_fileOpenLogsResolvedPath) {
+    REQUIREMENT("FPY-SEQ-012");
     // a base dir that doesn't exist makes file open fail. the FileOpenError
     // event should report the fully resolved path, not the user-supplied one
     allocMem();
@@ -3587,6 +4106,7 @@ TEST_F(FpySequencerTester, seqBaseDir_fileOpenLogsResolvedPath) {
 }
 
 TEST_F(FpySequencerTester, seqBaseDir_pathTooLongTruncates) {
+    REQUIREMENT("FPY-SEQ-012");
     // if SEQ_BASE_DIR plus the user-supplied file name together exceed the
     // sequence file path buffer (FileNameStringSize), the resolved path gets
     // truncated. the sequencer should log SequenceFilePathTooLong so the operator
@@ -3646,6 +4166,81 @@ TEST_F(FpySequencerTester, cmd_DUMP_STACK_TO_FILE_openErrorLogsDumpFileName) {
     ASSERT_EQ(this->eventHistory_FileOpenError->at(0).filePath, Fw::LogStringArg("nonexistent_dir/dump.bin"));
 }
 
+TEST_F(FpySequencerTester, validate_sandbox) {
+    REQUIREMENT("FPY-SEQ-012");
+    // with no sandbox configured, any path is allowed
+    add_NO_OP();
+    writeToFile("test.bin");
+    U8 data[Fpy::Sequence::SERIALIZED_SIZE] = {0};
+    tester_get_m_sequenceBuffer_ptr()->setExtBuffer(data, sizeof(data));
+    tester_set_m_sequenceFilePath("test.bin");
+    ASSERT_EQ(tester_validate(), Fw::Success::SUCCESS);
+    ASSERT_EVENTS_FileOutsideSandbox_SIZE(0);
+
+    // a sequence inside the sandbox validates normally
+    cmp.configureSandbox(".");
+    tester_get_m_sequenceBuffer_ptr()->resetSer();
+    ASSERT_EQ(tester_validate(), Fw::Success::SUCCESS);
+    ASSERT_EVENTS_FileOutsideSandbox_SIZE(0);
+
+    // a sequence outside the sandbox is rejected before it is opened
+    cmp.configureSandbox("sandbox_dir");
+    tester_get_m_sequenceBuffer_ptr()->resetSer();
+    this->clearHistory();
+    ASSERT_EQ(tester_validate(), Fw::Success::FAILURE);
+    ASSERT_EVENTS_FileOutsideSandbox_SIZE(1);
+    ASSERT_EQ(this->eventHistory_FileOutsideSandbox->at(0).filePath, Fw::LogStringArg("test.bin"));
+    ASSERT_EVENTS_FileOpenError_SIZE(0);
+
+    // a ".." segment that resolves outside the sandbox is rejected too
+    cmp.configureSandbox(".");
+    tester_set_m_sequenceFilePath("../test.bin");
+    this->clearHistory();
+    ASSERT_EQ(tester_validate(), Fw::Success::FAILURE);
+    ASSERT_EVENTS_FileOutsideSandbox_SIZE(1);
+    ASSERT_EVENTS_FileOpenError_SIZE(0);
+    removeFile("test.bin");
+}
+
+TEST_F(FpySequencerTester, cmd_DUMP_STACK_TO_FILE_sandbox) {
+    // DUMP_STACK_TO_FILE writes a file named by the command; outside the sandbox it is
+    // rejected before the file is opened
+    allocMem();
+    add_PUSH_VAL<U8>(0x00);
+    add_PUSH_VAL<U8>(0x11);
+    add_PUSH_VAL<U8>(0x22);
+    writeAndRun();
+
+    // pause before the end so we land in RUNNING_PAUSED
+    tester_get_m_breakpoint_ptr()->breakpointInUse = true;
+    tester_get_m_breakpoint_ptr()->breakpointIndex = 3;
+    dispatchUntilState(State::RUNNING_PAUSED);
+
+    cmp.configureSandbox(".");
+    removeFile("../sandbox_dump.bin");
+    this->clearHistory();
+    sendCmd_DUMP_STACK_TO_FILE(0, 0, Fw::String("../sandbox_dump.bin"));
+    dispatchCurrentMessages(cmp);
+
+    ASSERT_CMD_RESPONSE_SIZE(1);
+    ASSERT_CMD_RESPONSE(0, Svc::FpySequencerTester::get_OPCODE_DUMP_STACK_TO_FILE(), 0,
+                        Fw::CmdResponse::EXECUTION_ERROR);
+    ASSERT_EVENTS_FileOutsideSandbox_SIZE(1);
+    ASSERT_EQ(this->eventHistory_FileOutsideSandbox->at(0).filePath, Fw::LogStringArg("../sandbox_dump.bin"));
+    ASSERT_EVENTS_FileOpenError_SIZE(0);
+    Os::File outputFile;
+    ASSERT_NE(outputFile.open("../sandbox_dump.bin", Os::FileInterface::Mode::OPEN_READ), Os::File::Status::OP_OK)
+        << "Dump file outside the sandbox must not be created";
+
+    // inside the sandbox the dump still succeeds
+    this->clearHistory();
+    sendCmd_DUMP_STACK_TO_FILE(0, 0, Fw::String("sandbox_dump.bin"));
+    dispatchCurrentMessages(cmp);
+    ASSERT_CMD_RESPONSE(0, Svc::FpySequencerTester::get_OPCODE_DUMP_STACK_TO_FILE(), 0, Fw::CmdResponse::OK);
+    ASSERT_EVENTS_FileOutsideSandbox_SIZE(0);
+    removeFile("sandbox_dump.bin");
+}
+
 TEST_F(FpySequencerTester, prmSeqBaseDirTlm) {
     // setting the param should emit the telemetry channel via parameterUpdated
     Fw::ParamString val("/seq");
@@ -3668,6 +4263,7 @@ TEST_F(FpySequencerTester, allocateBuffer) {
 
 // caught a bug
 TEST_F(FpySequencerTester, dispatchStatement) {
+    REQUIREMENT("FPY-SEQ-021");
     Fw::Time time(123, 123);
     setTestTime(time);
 
@@ -3709,6 +4305,7 @@ TEST_F(FpySequencerTester, dispatchStatement) {
 
 // caught one bug
 TEST_F(FpySequencerTester, deserialize_waitRel) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_WaitRelDirective waitRel;
     add_WAIT_REL();
@@ -3728,6 +4325,7 @@ TEST_F(FpySequencerTester, deserialize_waitRel) {
     ASSERT_EVENTS_DirectiveDeserializeError_SIZE(0);
 }
 TEST_F(FpySequencerTester, deserialize_waitAbs) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_WaitAbsDirective waitAbs;
     add_WAIT_ABS(waitAbs);
@@ -3748,6 +4346,7 @@ TEST_F(FpySequencerTester, deserialize_waitAbs) {
 }
 
 TEST_F(FpySequencerTester, deserialize_goto) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_GotoDirective gotoDir(123);
     add_GOTO(gotoDir);
@@ -3768,6 +4367,7 @@ TEST_F(FpySequencerTester, deserialize_goto) {
 }
 
 TEST_F(FpySequencerTester, deserialize_if) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_IfDirective ifDir(123);
     add_IF(ifDir);
@@ -3788,6 +4388,7 @@ TEST_F(FpySequencerTester, deserialize_if) {
 }
 
 TEST_F(FpySequencerTester, deserialize_noOp) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_NoOpDirective noOp;
     add_NO_OP();
@@ -3807,6 +4408,7 @@ TEST_F(FpySequencerTester, deserialize_noOp) {
 }
 
 TEST_F(FpySequencerTester, deserialize_pushTlmVal) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PushTlmValDirective dir(123);
     add_PUSH_TLM_VAL(dir);
@@ -3827,6 +4429,7 @@ TEST_F(FpySequencerTester, deserialize_pushTlmVal) {
 }
 
 TEST_F(FpySequencerTester, deserialize_pushTlmValAndTime) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PushTlmValAndTimeDirective dir(123);
     add_PUSH_TLM_VAL_AND_TIME(dir);
@@ -3847,6 +4450,7 @@ TEST_F(FpySequencerTester, deserialize_pushTlmValAndTime) {
 }
 
 TEST_F(FpySequencerTester, deserialize_pushPrm) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PushPrmDirective dir(123);
     add_PUSH_PRM(dir);
@@ -3867,6 +4471,7 @@ TEST_F(FpySequencerTester, deserialize_pushPrm) {
 }
 
 TEST_F(FpySequencerTester, deserialize_stackOp) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_StackOpDirective dir(Fpy::DirectiveId::AND);
     add_STACK_OP(Fpy::DirectiveId::AND);
@@ -3888,6 +4493,7 @@ TEST_F(FpySequencerTester, deserialize_stackOp) {
 }
 
 TEST_F(FpySequencerTester, deserialize_exit) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_ExitDirective dir;
     add_EXIT();
@@ -3908,6 +4514,7 @@ TEST_F(FpySequencerTester, deserialize_exit) {
 }
 
 TEST_F(FpySequencerTester, deserialize_discard) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_DiscardDirective dir(123);
     add_DISCARD(dir);
@@ -3928,6 +4535,7 @@ TEST_F(FpySequencerTester, deserialize_discard) {
 }
 
 TEST_F(FpySequencerTester, deserialize_stackCmd) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_StackCmdDirective dir(123);
     add_STACK_CMD(dir);
@@ -3948,6 +4556,7 @@ TEST_F(FpySequencerTester, deserialize_stackCmd) {
 }
 
 TEST_F(FpySequencerTester, deserialize_setSeed) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_SetSeedDirective dir;
     add_SET_SEED();
@@ -3968,6 +4577,7 @@ TEST_F(FpySequencerTester, deserialize_setSeed) {
 }
 
 TEST_F(FpySequencerTester, deserialize_pushRand) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PushRandDirective dir;
     add_PUSH_RAND();
@@ -3988,6 +4598,7 @@ TEST_F(FpySequencerTester, deserialize_pushRand) {
 }
 
 TEST_F(FpySequencerTester, deserialize_memCmp) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_MemCmpDirective dir(123);
     add_MEMCMP(dir);
@@ -4008,6 +4619,7 @@ TEST_F(FpySequencerTester, deserialize_memCmp) {
 }
 
 TEST_F(FpySequencerTester, deserialize_getField) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_GetFieldDirective dir(123, 123);
     add_GET_FIELD(dir);
@@ -4028,6 +4640,7 @@ TEST_F(FpySequencerTester, deserialize_getField) {
 }
 
 TEST_F(FpySequencerTester, deserialize_storeRel) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_StoreRelDirective dir(123);
     add_STORE_REL(dir);
@@ -4048,6 +4661,7 @@ TEST_F(FpySequencerTester, deserialize_storeRel) {
 }
 
 TEST_F(FpySequencerTester, deserialize_peek) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PeekDirective dir(0);
     add_PEEK(dir);
@@ -4068,6 +4682,7 @@ TEST_F(FpySequencerTester, deserialize_peek) {
 }
 
 TEST_F(FpySequencerTester, deserialize_popEvent) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PopEventDirective popEvent;
     add_POP_EVENT();
@@ -4087,6 +4702,7 @@ TEST_F(FpySequencerTester, deserialize_popEvent) {
 }
 
 TEST_F(FpySequencerTester, deserialize_popSerializable) {
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer::DirectiveUnion actual;
     FpySequencer_PopSerializableDirective popSerializable(0, 4);
     add_POP_SERIALIZABLE(popSerializable);
@@ -4108,6 +4724,8 @@ TEST_F(FpySequencerTester, deserialize_popSerializable) {
 
 // caught a bug
 TEST_F(FpySequencerTester, checkTimers) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     add_PUSH_VAL<U32>(10);
     add_PUSH_VAL<U32>(0);
@@ -4163,6 +4781,8 @@ TEST_F(FpySequencerTester, ping) {
 }
 
 TEST_F(FpySequencerTester, cmdResponse) {
+    REQUIREMENT("FPY-SEQ-013");
+    REQUIREMENT("FPY-SEQ-021");
     invoke_to_cmdResponseIn(0, 0, 0, Fw::CmdResponse::OK);
     this->tester_doDispatch();
     ASSERT_EVENTS_CmdResponseWhileNotRunningSequence_SIZE(1);
@@ -4258,7 +4878,63 @@ TEST_F(FpySequencerTester, tlmWrite) {
     ASSERT_TLM_SIZE(20);
 }
 
+TEST_F(FpySequencerTester, tlmWriteSingleMessageOnQueue) {
+    // repeated calls before the queue is serviced collapse into one message
+    invoke_to_tlmWrite(0, 0);
+    invoke_to_tlmWrite(0, 0);
+    invoke_to_tlmWrite(0, 0);
+    ASSERT_EQ(tester_getMessagesAvailable(), 1);
+    this->tester_doDispatch();
+    ASSERT_EQ(tester_getMessagesAvailable(), 0);
+    ASSERT_TLM_SIZE(20);
+    // once serviced, the next call enqueues again
+    tester_get_m_tlm_ptr()->statementsFailed++;
+    invoke_to_tlmWrite(0, 0);
+    ASSERT_EQ(tester_getMessagesAvailable(), 1);
+    this->tester_doDispatch();
+    ASSERT_EQ(tester_getMessagesAvailable(), 0);
+    ASSERT_TLM_StatementsFailed_SIZE(2);
+}
+
+TEST_F(FpySequencerTester, checkTimersSingleMessageOnQueue) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-021");
+    allocMem();
+    add_PUSH_VAL<U32>(10);
+    add_PUSH_VAL<U32>(0);
+    add_WAIT_REL();
+    writeToFile("test.bin");
+    sendCmd_RUN(0, 0, Fw::String("test.bin"), BlockState::BLOCK);
+    Fw::Time time(0, 0);
+    setTestTime(time);
+    dispatchUntilState(State::RUNNING_SLEEPING);
+    tester_dispatchAllMessages();
+    ASSERT_EQ(this->tester_getState(), State::RUNNING_SLEEPING);
+
+    // repeated calls before the queue is serviced collapse into one message
+    invoke_to_checkTimers(0, 0);
+    invoke_to_checkTimers(0, 0);
+    invoke_to_checkTimers(0, 0);
+    ASSERT_EQ(tester_getMessagesAvailable(), 1);
+    // servicing it sends a single checkTimersIn signal to the state machine
+    this->tester_doDispatch();
+    ASSERT_EQ(tester_getMessagesAvailable(), 1);
+    tester_dispatchAllMessages();
+    // should not leave sleep
+    ASSERT_EQ(this->tester_getState(), State::RUNNING_SLEEPING);
+
+    // once serviced, the next call enqueues again and is acted on
+    time = Fw::Time(10, 0);
+    setTestTime(time);
+    invoke_to_checkTimers(0, 0);
+    ASSERT_EQ(tester_getMessagesAvailable(), 1);
+    dispatchUntilState(State::IDLE);
+    ASSERT_CMD_RESPONSE_SIZE(1);
+    ASSERT_CMD_RESPONSE(0, Svc::FpySequencerTester::get_OPCODE_RUN(), 0, Fw::CmdResponse::OK);
+}
+
 TEST_F(FpySequencerTester, seqRunIn) {
+    REQUIREMENT("FPY-SEQ-012");
     allocMem();
     add_NO_OP();
     writeToFile("test.bin");
@@ -4307,6 +4983,8 @@ TEST_F(FpySequencerTester, seqCancelIn) {
 }
 
 TEST_F(FpySequencerTester, seqRunInArgs) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-014");
     allocMem();
     addArgumentSpec("arg1", "U32", sizeof(U32));
     addArgumentSpec("arg2", "U32", sizeof(U32));
@@ -4696,6 +5374,8 @@ TEST_F(FpySequencerTester, StackMixedTypes) {
 
 // Test allocate directive - allocates zeroed space on stack
 TEST_F(FpySequencerTester, allocate) {
+    REQUIREMENT("FPY-SEQ-006");
+    REQUIREMENT("FPY-SEQ-021");
     FpySequencer_AllocateDirective directive(8);
 
     tester_get_m_runtime_ptr()->stack.size = 0;
@@ -4734,6 +5414,8 @@ TEST_F(FpySequencerTester, allocate) {
 
 // Test loadRel directive - loads from frame-relative offset to stack top
 TEST_F(FpySequencerTester, loadRel) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up stack with some data
     tester_get_m_runtime_ptr()->stack.size = 0;
     tester_push<U8>(0xAA);
@@ -4813,6 +5495,8 @@ TEST_F(FpySequencerTester, loadRel) {
 
 // Test storeRelConstOffset directive - stores stack top to frame-relative offset
 TEST_F(FpySequencerTester, storeRelConstOffset) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     // Set up stack with space and a value to store
     tester_get_m_runtime_ptr()->stack.size = 10;
     tester_get_m_runtime_ptr()->stack.currentFrameStart = 0;
@@ -4886,6 +5570,7 @@ TEST_F(FpySequencerTester, storeRelConstOffset) {
 
 // Test pushVal directive - pushes constant value onto stack
 TEST_F(FpySequencerTester, pushVal) {
+    REQUIREMENT("FPY-SEQ-021");
     U8 testData[10] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA};
     FpySequencer_PushValDirective directive(0, 10);
     memcpy(directive.get_val(), testData, 10);
@@ -4927,6 +5612,8 @@ TEST_F(FpySequencerTester, pushVal) {
 // ----------------------------------------------------------------------
 
 TEST_F(FpySequencerTester, siext_8_64) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     // Positive value
     tester_push<I8>(42);
     ASSERT_EQ(tester_op_siext_8_64(), DirectiveError::NO_ERROR);
@@ -4944,6 +5631,8 @@ TEST_F(FpySequencerTester, siext_8_64) {
 }
 
 TEST_F(FpySequencerTester, siext_16_64) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I16>(1234);
     ASSERT_EQ(tester_op_siext_16_64(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<I64>(), 1234);
@@ -4958,6 +5647,8 @@ TEST_F(FpySequencerTester, siext_16_64) {
 }
 
 TEST_F(FpySequencerTester, siext_32_64) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<I32>(123456);
     ASSERT_EQ(tester_op_siext_32_64(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<I64>(), 123456);
@@ -4972,6 +5663,8 @@ TEST_F(FpySequencerTester, siext_32_64) {
 }
 
 TEST_F(FpySequencerTester, ziext_8_64) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U8>(200);
     ASSERT_EQ(tester_op_ziext_8_64(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<U64>(), 200);
@@ -4986,6 +5679,8 @@ TEST_F(FpySequencerTester, ziext_8_64) {
 }
 
 TEST_F(FpySequencerTester, ziext_16_64) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U16>(50000);
     ASSERT_EQ(tester_op_ziext_16_64(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<U64>(), 50000);
@@ -4996,6 +5691,8 @@ TEST_F(FpySequencerTester, ziext_16_64) {
 }
 
 TEST_F(FpySequencerTester, ziext_32_64) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U32>(3000000000U);
     ASSERT_EQ(tester_op_ziext_32_64(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<U64>(), 3000000000ULL);
@@ -5006,6 +5703,8 @@ TEST_F(FpySequencerTester, ziext_32_64) {
 }
 
 TEST_F(FpySequencerTester, itrunc_64_8) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(0x123456789ABCDE42ULL);
     ASSERT_EQ(tester_op_itrunc_64_8(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<U8>(), 0x42);
@@ -5016,6 +5715,8 @@ TEST_F(FpySequencerTester, itrunc_64_8) {
 }
 
 TEST_F(FpySequencerTester, itrunc_64_16) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(0x123456789ABCDEFFULL);
     ASSERT_EQ(tester_op_itrunc_64_16(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<U16>(), 0xDEFF);
@@ -5026,6 +5727,8 @@ TEST_F(FpySequencerTester, itrunc_64_16) {
 }
 
 TEST_F(FpySequencerTester, itrunc_64_32) {
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-021");
     tester_push<U64>(0x123456789ABCDEF0ULL);
     ASSERT_EQ(tester_op_itrunc_64_32(), DirectiveError::NO_ERROR);
     ASSERT_EQ(tester_pop<U32>(), 0x9ABCDEF0U);
@@ -5043,6 +5746,9 @@ TEST_F(FpySequencerTester, itrunc_64_32) {
 // ----------------------------------------------------------------------
 
 TEST_F(FpySequencerTester, IntegrationGoto) {
+    REQUIREMENT("FPY-SEQ-001");
+    REQUIREMENT("FPY-SEQ-017");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: GOTO(1), NO_OP
     // GOTO skips to stmt 1 (NO_OP), then sequence ends
@@ -5055,6 +5761,8 @@ TEST_F(FpySequencerTester, IntegrationGoto) {
 }
 
 TEST_F(FpySequencerTester, IntegrationWaitAbs) {
+    REQUIREMENT("FPY-SEQ-008");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Push Fw::Time bytes for wakeup at time (0, 0)
     // Fw::Time serialized: U16 timeBase, U8 timeContext, U32 secs, U32 usecs
@@ -5078,6 +5786,8 @@ TEST_F(FpySequencerTester, IntegrationWaitAbs) {
 }
 
 TEST_F(FpySequencerTester, IntegrationAllocateDiscard) {
+    REQUIREMENT("FPY-SEQ-006");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: ALLOCATE(8), DISCARD(8)
     add_ALLOCATE(8);
@@ -5089,6 +5799,8 @@ TEST_F(FpySequencerTester, IntegrationAllocateDiscard) {
 }
 
 TEST_F(FpySequencerTester, IntegrationStoreRelConstOffsetLoadRel) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: ALLOCATE(4), PUSH_VAL<U8>(0x42), STORE_REL_CONST_OFFSET(0, 1), LOAD_REL(0, 1), DISCARD(5)
     // Allocates 4 bytes, pushes 0x42, stores at offset 0, loads from offset 0, discards all
@@ -5104,6 +5816,8 @@ TEST_F(FpySequencerTester, IntegrationStoreRelConstOffsetLoadRel) {
 }
 
 TEST_F(FpySequencerTester, IntegrationStoreRel) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: ALLOCATE(4), PUSH_VAL<U8>(0x42), PUSH_VAL<I32>(0), STORE_REL(1), DISCARD(4)
     // storeRel pops SignedStackSizeType offset from stack, then pops 'size' bytes and stores
@@ -5119,6 +5833,7 @@ TEST_F(FpySequencerTester, IntegrationStoreRel) {
 }
 
 TEST_F(FpySequencerTester, IntegrationMemCmp) {
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: PUSH_VAL<U8>(0x42), PUSH_VAL<U8>(0x42), MEMCMP(1), DISCARD(1)
     // Push two identical bytes, memcmp them (result=TRUE), discard result
@@ -5133,6 +5848,7 @@ TEST_F(FpySequencerTester, IntegrationMemCmp) {
 }
 
 TEST_F(FpySequencerTester, IntegrationPushTime) {
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: PUSH_TIME, DISCARD(Fw::Time::SERIALIZED_SIZE)
     add_PUSH_TIME();
@@ -5144,6 +5860,7 @@ TEST_F(FpySequencerTester, IntegrationPushTime) {
 }
 
 TEST_F(FpySequencerTester, IntegrationPushRand) {
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: PUSH_RAND, DISCARD(sizeof(U32))
     add_PUSH_RAND();
@@ -5155,6 +5872,7 @@ TEST_F(FpySequencerTester, IntegrationPushRand) {
 }
 
 TEST_F(FpySequencerTester, IntegrationSetSeedPushRand) {
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: PUSH_VAL(seed), SET_SEED, PUSH_RAND, DISCARD(sizeof(U32))
     add_PUSH_VAL<U32>(123456789U);
@@ -5168,6 +5886,8 @@ TEST_F(FpySequencerTester, IntegrationSetSeedPushRand) {
 }
 
 TEST_F(FpySequencerTester, IntegrationGetField) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Push a 2-byte "parent": [0xAA, 0xBB]
     // Push offset 0 (as StackSizeType = U32)
@@ -5184,6 +5904,7 @@ TEST_F(FpySequencerTester, IntegrationGetField) {
 }
 
 TEST_F(FpySequencerTester, IntegrationPeek) {
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Push a byte, then peek (duplicate) it
     // PEEK pops: offset (StackSizeType), byteCount (StackSizeType)
@@ -5200,6 +5921,8 @@ TEST_F(FpySequencerTester, IntegrationPeek) {
 }
 
 TEST_F(FpySequencerTester, IntegrationCallReturn) {
+    REQUIREMENT("FPY-SEQ-005");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Layout:
     //   Stmt 0: PUSH_VAL<U32>(4)  -- push target address (stmt 4 = function body)
@@ -5220,6 +5943,8 @@ TEST_F(FpySequencerTester, IntegrationCallReturn) {
 }
 
 TEST_F(FpySequencerTester, IntegrationStoreAbsConstOffsetLoadAbs) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Sequence: ALLOCATE(4), PUSH_VAL<U8>(0x42), STORE_ABS_CONST_OFFSET(0, 1), LOAD_ABS(0, 1), DISCARD(5)
     add_ALLOCATE(4);
@@ -5234,6 +5959,8 @@ TEST_F(FpySequencerTester, IntegrationStoreAbsConstOffsetLoadAbs) {
 }
 
 TEST_F(FpySequencerTester, IntegrationStoreAbs) {
+    REQUIREMENT("FPY-SEQ-009");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // storeAbs pops StackSizeType offset from stack, then pops 'size' bytes and stores
     // Sequence: ALLOCATE(4), PUSH_VAL<U8>(0x42), PUSH_VAL<U32>(0), STORE_ABS(1), DISCARD(4)
@@ -5249,6 +5976,8 @@ TEST_F(FpySequencerTester, IntegrationStoreAbs) {
 }
 
 TEST_F(FpySequencerTester, IntegrationPushPrm) {
+    REQUIREMENT("FPY-SEQ-004");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Set up param mock
     nextPrmId = 456;
@@ -5265,6 +5994,8 @@ TEST_F(FpySequencerTester, IntegrationPushPrm) {
 }
 
 TEST_F(FpySequencerTester, IntegrationPushTlmValAndTime) {
+    REQUIREMENT("FPY-SEQ-003");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     // Set up telemetry mock
     nextTlmId = 456;
@@ -5281,6 +6012,9 @@ TEST_F(FpySequencerTester, IntegrationPushTlmValAndTime) {
 }
 
 TEST_F(FpySequencerTester, IntegrationStackCmd) {
+    REQUIREMENT("FPY-SEQ-010");
+    REQUIREMENT("FPY-SEQ-013");
+    REQUIREMENT("FPY-SEQ-021");
     allocMem();
     FwOpcodeType opcode = 123;
     // Push opcode (stack cmd pops opcode then args)
@@ -5307,7 +6041,331 @@ TEST_F(FpySequencerTester, IntegrationStackCmd) {
     ASSERT_CMD_RESPONSE(0, get_OPCODE_RUN(), 0, Fw::CmdResponse::OK);
 }
 
+TEST_F(FpySequencerTester, CancelDropsQueuedDirective) {
+    allocMem();
+    add_CONST_CMD(123);
+    writeAndRun();
+    // the constCmd directive is queued but not yet executed
+    dispatchUntilState(State::RUNNING_AWAITING_STATEMENT_RESPONSE);
+    ASSERT_from_cmdOut_SIZE(0);
+
+    sendCmd_CANCEL(0, 0);
+    dispatchUntilState(State::IDLE);
+
+    // service the directive queued by the cancelled sequence
+    dispatchCurrentMessages(cmp);
+    ASSERT_EQ(tester_getState(), State::IDLE);
+    ASSERT_from_cmdOut_SIZE(0);
+    ASSERT_EVENTS_DirectiveWhileNotAwaiting_SIZE(1);
+    ASSERT_EVENTS_DirectiveWhileNotAwaiting(0, Fpy::DirectiveId::CONST_CMD, static_cast<I32>(State::IDLE));
+}
+
+TEST_F(FpySequencerTester, CancelledDirectiveDoesNotRunInNextSequence) {
+    allocMem();
+    add_ALLOCATE(8);
+    writeAndRun();
+    // the allocate directive is queued but not yet executed
+    dispatchUntilState(State::RUNNING_AWAITING_STATEMENT_RESPONSE);
+
+    sendCmd_CANCEL(0, 0);
+    dispatchUntilState(State::IDLE);
+
+    // start a new sequence before the cancelled sequence's directive is serviced
+    clearSeq();
+    add_NO_OP();
+    writeAndRun();
+    dispatchUntilState(State::RUNNING_AWAITING_STATEMENT_RESPONSE);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, 0);
+
+    // service the directive queued by the cancelled sequence
+    tester_doDispatch();
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, 0);
+    ASSERT_EVENTS_DirectiveFromOldSequence_SIZE(1);
+    ASSERT_EVENTS_DirectiveFromOldSequence(0, Fpy::DirectiveId::ALLOCATE, 1, 2);
+
+    this->clearHistory();
+    dispatchUntilState(State::IDLE);
+    ASSERT_CMD_RESPONSE_SIZE(1);
+    ASSERT_CMD_RESPONSE(0, get_OPCODE_RUN(), 0, Fw::CmdResponse::OK);
+}
+
+TEST_F(FpySequencerTester, CancelledCmdDoesNotRunInNextSequence) {
+    allocMem();
+    add_CONST_CMD(123);
+    writeAndRun();
+    // the constCmd directive is queued but not yet executed
+    dispatchUntilState(State::RUNNING_AWAITING_STATEMENT_RESPONSE);
+
+    sendCmd_CANCEL(0, 0);
+    dispatchUntilState(State::IDLE);
+
+    // start a new sequence before the cancelled sequence's directive is serviced. the RUN cmd and the
+    // state machine signals it raises are higher priority than the queued directive, so the new sequence
+    // is awaiting its first statement response when the cancelled sequence's directive is serviced
+    clearSeq();
+    add_NO_OP();
+    writeAndRun();
+    dispatchUntilState(State::RUNNING_AWAITING_STATEMENT_RESPONSE);
+
+    this->clearHistory();
+    dispatchUntilState(State::IDLE);
+    ASSERT_from_cmdOut_SIZE(0);
+    ASSERT_EVENTS_DirectiveFromOldSequence_SIZE(1);
+    ASSERT_EVENTS_DirectiveFromOldSequence(0, Fpy::DirectiveId::CONST_CMD, 1, 2);
+    ASSERT_CMD_RESPONSE_SIZE(1);
+    ASSERT_CMD_RESPONSE(0, get_OPCODE_RUN(), 0, Fw::CmdResponse::OK);
+}
+
+TEST_F(FpySequencerTester, waitRel_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_WaitRelDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::WAIT_REL, [&](U64 sequenceIndex) {
+        tester_directive_waitRel_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, waitAbs_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_WaitAbsDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::WAIT_ABS, [&](U64 sequenceIndex) {
+        tester_directive_waitAbs_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, goto_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_GotoDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::GOTO, [&](U64 sequenceIndex) {
+        tester_directive_goto_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, if_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_IfDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::IF, [&](U64 sequenceIndex) {
+        tester_directive_if_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, noOp_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_NoOpDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::NO_OP, [&](U64 sequenceIndex) {
+        tester_directive_noOp_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, pushTlmVal_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PushTlmValDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PUSH_TLM_VAL, [&](U64 sequenceIndex) {
+        tester_directive_pushTlmVal_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, pushTlmValAndTime_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PushTlmValAndTimeDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PUSH_TLM_VAL_AND_TIME, [&](U64 sequenceIndex) {
+        tester_directive_pushTlmValAndTime_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, pushPrm_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PushPrmDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PUSH_PRM, [&](U64 sequenceIndex) {
+        tester_directive_pushPrm_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, constCmd_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_ConstCmdDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::CONST_CMD, [&](U64 sequenceIndex) {
+        tester_directive_constCmd_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, stackOp_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_StackOpDirective directive(Fpy::DirectiveId::ADD);
+    checkDirectiveDropped(Fpy::DirectiveId::ADD, [&](U64 sequenceIndex) {
+        tester_directive_stackOp_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, exit_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_ExitDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::EXIT, [&](U64 sequenceIndex) {
+        tester_directive_exit_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, allocate_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_AllocateDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::ALLOCATE, [&](U64 sequenceIndex) {
+        tester_directive_allocate_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, storeRelConstOffset_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_StoreRelConstOffsetDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::STORE_REL_CONST_OFFSET, [&](U64 sequenceIndex) {
+        tester_directive_storeRelConstOffset_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, pushVal_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PushValDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PUSH_VAL, [&](U64 sequenceIndex) {
+        tester_directive_pushVal_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, loadRel_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_LoadRelDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::LOAD_REL, [&](U64 sequenceIndex) {
+        tester_directive_loadRel_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, discard_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_DiscardDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::DISCARD, [&](U64 sequenceIndex) {
+        tester_directive_discard_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, memCmp_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_MemCmpDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::MEMCMP, [&](U64 sequenceIndex) {
+        tester_directive_memCmp_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, stackCmd_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_StackCmdDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::STACK_CMD, [&](U64 sequenceIndex) {
+        tester_directive_stackCmd_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, pushTime_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PushTimeDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PUSH_TIME, [&](U64 sequenceIndex) {
+        tester_directive_pushTime_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, setSeed_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_SetSeedDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::SET_SEED, [&](U64 sequenceIndex) {
+        tester_directive_setSeed_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, pushRand_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PushRandDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PUSH_RAND, [&](U64 sequenceIndex) {
+        tester_directive_pushRand_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, getField_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_GetFieldDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::GET_FIELD, [&](U64 sequenceIndex) {
+        tester_directive_getField_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, peek_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PeekDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::PEEK, [&](U64 sequenceIndex) {
+        tester_directive_peek_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, storeRel_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_StoreRelDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::STORE_REL, [&](U64 sequenceIndex) {
+        tester_directive_storeRel_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, call_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_CallDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::CALL, [&](U64 sequenceIndex) {
+        tester_directive_call_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, return_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_ReturnDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::RETURN, [&](U64 sequenceIndex) {
+        tester_directive_return_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, loadAbs_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_LoadAbsDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::LOAD_ABS, [&](U64 sequenceIndex) {
+        tester_directive_loadAbs_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, storeAbs_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_StoreAbsDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::STORE_ABS, [&](U64 sequenceIndex) {
+        tester_directive_storeAbs_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, storeAbsConstOffset_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_StoreAbsConstOffsetDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::STORE_ABS_CONST_OFFSET, [&](U64 sequenceIndex) {
+        tester_directive_storeAbsConstOffset_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, popEvent_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PopEventDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::POP_EVENT, [&](U64 sequenceIndex) {
+        tester_directive_popEvent_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
+TEST_F(FpySequencerTester, popSerializable_droppedWhenNotExpected) {
+    REQUIREMENT("FPY-SEQ-021");
+    FpySequencer_PopSerializableDirective directive{};
+    checkDirectiveDropped(Fpy::DirectiveId::POP_SERIALIZABLE, [&](U64 sequenceIndex) {
+        tester_directive_popSerializable_internalInterfaceHandler(directive, sequenceIndex);
+    });
+}
+
 TEST_F(FpySequencerTester, popEvent) {
+    REQUIREMENT("FPY-SEQ-021");
     const char* testMsg = "hello world";
     Fpy::StackSizeType msgLen = static_cast<Fpy::StackSizeType>(strlen(testMsg));
 
@@ -5499,6 +6557,7 @@ TEST_F(FpySequencerTester, popEvent) {
 // ======================================================================
 
 TEST_F(FpySequencerTester, CrcHardcodedValue_123456789) {
+    REQUIREMENT("FPY-SEQ-012");
     const U8 data[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
     tester_init_m_computedCRC();
     tester_update_m_computedCRC(data, sizeof(data));
@@ -5509,6 +6568,7 @@ TEST_F(FpySequencerTester, CrcHardcodedValue_123456789) {
 }
 
 TEST_F(FpySequencerTester, CrcHardcodedValue_DEADBEEF) {
+    REQUIREMENT("FPY-SEQ-012");
     const U8 data[] = {0xDE, 0xAD, 0xBE, 0xEF};
     tester_init_m_computedCRC();
     tester_update_m_computedCRC(data, sizeof(data));
@@ -5519,6 +6579,7 @@ TEST_F(FpySequencerTester, CrcHardcodedValue_DEADBEEF) {
 }
 
 TEST_F(FpySequencerTester, CrcHardcodedValue_SingleByte) {
+    REQUIREMENT("FPY-SEQ-012");
     const U8 data[] = {0x00};
     tester_init_m_computedCRC();
     tester_update_m_computedCRC(data, sizeof(data));
@@ -5528,6 +6589,7 @@ TEST_F(FpySequencerTester, CrcHardcodedValue_SingleByte) {
 }
 
 TEST_F(FpySequencerTester, CrcHardcodedValue_Incremental) {
+    REQUIREMENT("FPY-SEQ-012");
     // Verify that incremental updateCrc calls produce the same result
     const U8 data[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
     tester_init_m_computedCRC();
@@ -5539,6 +6601,7 @@ TEST_F(FpySequencerTester, CrcHardcodedValue_Incremental) {
 }
 
 TEST_F(FpySequencerTester, CrcHardcodedValue_Hello) {
+    REQUIREMENT("FPY-SEQ-012");
     const U8 data[] = {'H', 'e', 'l', 'l', 'o'};
     tester_init_m_computedCRC();
     tester_update_m_computedCRC(data, sizeof(data));
@@ -5548,6 +6611,8 @@ TEST_F(FpySequencerTester, CrcHardcodedValue_Hello) {
 }
 
 TEST_F(FpySequencerTester, popSerializable_success) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     // Test successful pop with valid port and data
     FpySequencer_PopSerializableDirective directive(0, 4);  // port 0, 4 bytes
 
@@ -5574,6 +6639,8 @@ TEST_F(FpySequencerTester, popSerializable_success) {
 }
 
 TEST_F(FpySequencerTester, popSerializable_portIndexOutOfBounds) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     // Test port index exceeds MAX_SERIAL_PORTS
     constexpr U32 MAX_PORTS = static_cast<U32>(Svc::Fpy::SerialPortIndex::MAX_SERIAL_PORTS);
     FpySequencer_PopSerializableDirective directive(MAX_PORTS, 4);  // port index = MAX (out of bounds)
@@ -5589,6 +6656,8 @@ TEST_F(FpySequencerTester, popSerializable_portIndexOutOfBounds) {
 }
 
 TEST_F(FpySequencerTester, popSerializable_portNotConnected) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     // Port 1 is intentionally left disconnected in connectPorts() for this test
     FpySequencer_PopSerializableDirective directive(1, 4);
     tester_push<U32>(0xABCD1234);
@@ -5602,6 +6671,8 @@ TEST_F(FpySequencerTester, popSerializable_portNotConnected) {
 }
 
 TEST_F(FpySequencerTester, popSerializable_stackUnderflow) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     // Test not enough bytes on stack
     FpySequencer_PopSerializableDirective directive(0, 10);  // Request 10 bytes
 
@@ -5615,7 +6686,31 @@ TEST_F(FpySequencerTester, popSerializable_stackUnderflow) {
     ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, 4);  // Stack unchanged
 }
 
+TEST_F(FpySequencerTester, popSerializable_typedPortDeserializeMismatch) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
+    // Port 2 is unused by other tests. Connect it to a real typed input port (not the harness's
+    // serial capture) so an undersized payload produces a genuine deserialize mismatch (#5859).
+    Fw::InputTimePort typedPort;
+    typedPort.init();
+    typedPort.addCallComp(&this->cmp, &failIfInvokedTimePortCallback);
+    this->cmp.set_serialOut_OutputPort(2, &typedPort);
+
+    // Fw::Time's serialized size is well over 1 byte, so 1 byte fails to deserialize into it
+    tester_push<U8>(0xAB);
+
+    FpySequencer_PopSerializableDirective directive(2, 1);
+    DirectiveError err = DirectiveError::NO_ERROR;
+    Signal result = tester_popSerializable_directiveHandler(directive, err);
+
+    ASSERT_EQ(result, Signal::stmtResponse_failure);
+    ASSERT_EQ(err, DirectiveError::SERIAL_PORT_DESERIALIZE_FAILURE);
+    ASSERT_EQ(tester_get_m_runtime_ptr()->stack.size, 1);  // Stack unchanged; nothing was popped
+}
+
 TEST_F(FpySequencerTester, popSerializable_multipleTypes) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     // Test popping different types - push all data first, then pop one at a time
 
     // Push data for all three types onto stack (LIFO order - last pushed is popped first)
@@ -5688,6 +6783,8 @@ TEST_F(FpySequencerTester, popSerializable_multipleTypes) {
 }
 
 TEST_F(FpySequencerTester, popSerializable_differentPorts) {
+    REQUIREMENT("FPY-SEQ-019");
+    REQUIREMENT("FPY-SEQ-021");
     // Test sending to different port indices
 
     // Port 0
@@ -5713,6 +6810,68 @@ TEST_F(FpySequencerTester, popSerializable_differentPorts) {
     ASSERT_EQ(err, DirectiveError::NO_ERROR);
     ASSERT_EQ(m_serialOutHistory.size(), 1);
     ASSERT_EQ(m_serialOutHistory[0].portNum, 4);
+}
+
+TEST_F(FpySequencerTester, RulesRandom) {
+    COMMENT("Random dispatch of the Sequencer rules against a shadow model of the state and of the stack");
+    REQUIREMENT("FPY-SEQ-002");
+    REQUIREMENT("FPY-SEQ-012");
+    REQUIREMENT("FPY-SEQ-015");
+    REQUIREMENT("FPY-SEQ-018");
+    REQUIREMENT("FPY-SEQ-021");
+    STest::Random::seed();
+    this->runRandomRules(20000);
+}
+
+TEST_F(FpySequencerTester, RulesDirectiveArguments) {
+    REQUIREMENT("FPY-SEQ-021");
+    this->rulesSetUp();
+    this->rulesTestDirectiveArguments();
+}
+
+TEST_F(FpySequencerTester, RulesUnknownDirectives) {
+    COMMENT("Statements with a directive that the sequencer does not know fail the sequence");
+    this->rulesSetUp();
+    this->rulesTestUnknownDirectives();
+}
+
+TEST_F(FpySequencerTester, RulesDebugTelemetry) {
+    COMMENT("The telemetry of a paused sequence names the next statement");
+    this->rulesSetUp();
+    this->rulesTestDebugTelemetry();
+}
+
+TEST_F(FpySequencerTester, RulesCommandResponses) {
+    REQUIREMENT("FPY-SEQ-010");
+    REQUIREMENT("FPY-SEQ-013");
+    this->rulesSetUp();
+    this->rulesTestCommandResponses();
+}
+
+TEST_F(FpySequencerTester, RulesTimeouts) {
+    REQUIREMENT("FPY-SEQ-007");
+    REQUIREMENT("FPY-SEQ-008");
+    this->rulesSetUp();
+    this->rulesTestTimeouts();
+}
+
+TEST_F(FpySequencerTester, RulesTelemetryWithFullQueue) {
+    COMMENT("A request for telemetry when the queue is full is dropped");
+    this->rulesSetUp();
+    this->rulesTestTelemetryWithFullQueue();
+}
+
+TEST_F(FpySequencerTester, RulesStackFileErrors) {
+    COMMENT("Stack files that the sequencer cannot write");
+    this->rulesSetUp();
+    this->rulesTestStackFileErrors();
+}
+
+TEST_F(FpySequencerTester, RulesSequenceFileErrors) {
+    REQUIREMENT("FPY-SEQ-011");
+    REQUIREMENT("FPY-SEQ-012");
+    this->rulesSetUp();
+    this->rulesTestSequenceFileErrors();
 }
 
 }  // namespace Svc

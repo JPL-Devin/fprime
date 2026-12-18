@@ -8,6 +8,18 @@ module Svc {
     @ Array of queue depths for Fw::Buffer types
     array BuffQueueDepth = [ComQueueBufferPorts] U32
 
+    @ Per-port counts of async ingress drops for Fw::ComBuffer
+    array ComQueueIngressDrops = [ComQueueComPorts] U32
+
+    @ Per-port counts of async ingress drops for Fw::Buffer
+    array BuffQueueIngressDrops = [ComQueueBufferPorts] U32
+
+    @ Per-port counts of managed queue overflow drops for Fw::ComBuffer
+    array ComQueueManagedDrops = [ComQueueComPorts] U32
+
+    @ Per-port counts of managed queue overflow drops for Fw::Buffer
+    array BuffQueueManagedDrops = [ComQueueBufferPorts] U32
+
     @ Component used to queue buffer types
     active component ComQueue {
 
@@ -25,12 +37,12 @@ module Svc {
       @ Deprecated: use comPacketQueueWithContextIn, which carries an explicit
       @ ComCfg.FrameContext instead of deriving the APID from the first
       @ FwPacketDescriptorType bytes of the buffer. Will be removed in a future release.
-      async input port comPacketQueueIn: [ComQueueComPorts] Fw.Com drop
+      async input port comPacketQueueIn: [ComQueueComPorts] Fw.Com hook
 
       @ Port array for receiving Fw::ComBuffers along with a ComCfg.FrameContext
       @ set by the sender (e.g. carrying the APID). Shares queues with comPacketQueueIn:
       @ port index N of either array feeds com queue N.
-      async input port comPacketQueueWithContextIn: [ComQueueComPorts] Svc.ComPacketWithContext drop
+      async input port comPacketQueueWithContextIn: [ComQueueComPorts] Svc.ComPacketWithContext hook
 
       @ Port array for receiving Fw::Buffers
       @ Deprecated: use bufferQueueWithContextIn, which carries an explicit
@@ -51,7 +63,10 @@ module Svc {
       sync input port dataReturnIn: Svc.ComDataWithContext
 
       @ Port for scheduling telemetry output
-      async input port run: Svc.Sched drop
+      sync input port run: Svc.Sched
+
+      @ Internal port that performs the run work on the component thread
+      internal port runInternal hook
 
       # ----------------------------------------------------------------------
       # Special ports

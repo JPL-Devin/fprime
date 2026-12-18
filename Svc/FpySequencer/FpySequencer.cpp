@@ -30,12 +30,39 @@ FpySequencer ::FpySequencer(const char* const compName)
       m_goalState(),
       m_sequencesStarted(0),
       m_statementsDispatched(0),
+      m_checkTimersQueued(false),
+      m_tlmWriteQueued(false),
       m_runtime(),
       m_breakpoint(),
       m_debug(),
-      m_tlm() {}
+      m_tlm(),
+      m_sandboxDir(),
+      m_sandboxConfigured(false) {}
 
 FpySequencer ::~FpySequencer() {}
+
+void FpySequencer::configureSandbox(const char* directory) {
+    FW_ASSERT(directory != nullptr);
+    const Os::FilePathUtils::Status status =
+        Os::FilePathUtils::resolveDirectoryFromCwd(directory, this->m_sandboxDir, sizeof(this->m_sandboxDir));
+    FW_ASSERT(status == Os::FilePathUtils::VALID, static_cast<FwAssertArgType>(status));
+    this->m_sandboxConfigured = true;
+}
+
+bool FpySequencer::checkSandbox(const Fw::StringBase& fileName) {
+    if (!this->m_sandboxConfigured) {
+        return true;
+    }
+    char resolved[Os::FilePathUtils::MAX_PATH_LENGTH];
+    const bool contained =
+        (Os::FilePathUtils::resolveFromCwd(fileName.toChar(), resolved, sizeof(resolved)) ==
+         Os::FilePathUtils::VALID) &&
+        (Os::FilePathUtils::checkContainment(resolved, this->m_sandboxDir) == Os::FilePathUtils::VALID);
+    if (!contained) {
+        this->log_WARNING_HI_FileOutsideSandbox(fileName, Fw::LogStringArg(this->m_sandboxDir));
+    }
+    return contained;
+}
 
 //! Handler for command RUN
 //!
@@ -49,6 +76,7 @@ void FpySequencer::RUN_cmdHandler(FwOpcodeType opCode,               //!< The op
     this->RUN_ARGS_cmdHandler(opCode, cmdSeq, fileName, block, Svc::SeqArgs{0, 0});
 }
 
+// NOLINTNEXTLINE(fprime-command-response): responds if NO_BLOCK, else saves opCode/cmdSeq to respond at run end
 void FpySequencer ::RUN_ARGS_cmdHandler(FwOpcodeType opCode,               //!< The opcode
                                         U32 cmdSeq,                        //!< The command sequence number
                                         const Fw::CmdStringArg& fileName,  //!< The name of the sequence file
@@ -111,6 +139,7 @@ void FpySequencer ::VALIDATE_ARGS_cmdHandler(FwOpcodeType opCode,
     this->sequencer_sendSignal_cmd_VALIDATE(FpySequencer_SequenceExecutionArgs(fileName, BlockState::BLOCK, buffer));
 }
 
+// NOLINTNEXTLINE(fprime-command-response): responds if NO_BLOCK, else saves opCode/cmdSeq to respond at run end
 void FpySequencer::RUN_VALIDATED_cmdHandler(FwOpcodeType opCode,     //!< The opcode
                                             U32 cmdSeq,              //!< The command sequence number
                                             const BlockState& block  //!< Return command status when complete or not
@@ -252,6 +281,10 @@ void FpySequencer::DUMP_STACK_TO_FILE_cmdHandler(FwOpcodeType opCode,           
         this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::EXECUTION_ERROR);
         return;
     }
+    if (!this->checkSandbox(fileName)) {
+        this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::EXECUTION_ERROR);
+        return;
+    }
     Os::File sequenceFile;
     Os::File::Status status = sequenceFile.open(fileName.toChar(), Os::File::OPEN_WRITE);
 
@@ -275,6 +308,17 @@ void FpySequencer::DUMP_STACK_TO_FILE_cmdHandler(FwOpcodeType opCode,           
 void FpySequencer::checkTimers_handler(FwIndexType portNum,  //!< The port number
                                        U32 context           //!< The call order
 ) {
+    // only enqueue if a checkTimersInternal message is not already on the queue
+    bool expected = false;
+    if (this->m_checkTimersQueued.compare_exchange_strong(expected, true)) {
+        this->checkTimersInternal_internalInterfaceInvoke();
+    }
+}
+
+//! Internal interface handler for checkTimersInternal
+void FpySequencer::checkTimersInternal_internalInterfaceHandler() {
+    FW_ASSERT(this->m_checkTimersQueued);
+    this->m_checkTimersQueued = false;
     this->sequencer_sendSignal_checkTimersIn();
 }
 
@@ -313,8 +357,8 @@ void FpySequencer::cmdResponseIn_handler(FwIndexType portNum,             //!< T
     // pull the sequence index (modulo 2^16) out of the cmdUid. see the comment in FpySequencer::dispatchCommand
     // for info on the binary format of this cmdUid. as a reminder, this should be equal to the first 16 bits of
     // the m_sequencesStarted variable
-    U16 sequenceIndex = static_cast<U16>((cmdUid & 0xFFFF0000) >> 16);
-    U16 currentSequenceIndex = static_cast<U16>(this->m_sequencesStarted & 0xFFFF);
+    U16 sequenceIndex = static_cast<U16>((cmdUid & SeqCmdUid::SEQUENCE_INDEX_MASK) >> SeqCmdUid::SEQUENCE_INDEX_SHIFT);
+    U16 currentSequenceIndex = static_cast<U16>(this->m_sequencesStarted & SeqCmdUid::INDEX_MASK);
 
     // if it was from a different sequence:
     if (sequenceIndex != currentSequenceIndex) {
@@ -357,10 +401,10 @@ void FpySequencer::cmdResponseIn_handler(FwIndexType portNum,             //!< T
 
     // pull the cmd index (modulo 2^16) out of cmdUid. this should be equal to the first 16 bits of the
     // m_statementsDispatched variable
-    U16 cmdIndex = static_cast<U16>(cmdUid & 0xFFFF);
+    U16 cmdIndex = static_cast<U16>(cmdUid & SeqCmdUid::INDEX_MASK);
     // check for coding errors. at this point in the function, we have definitely dispatched a stmt
     FW_ASSERT(this->m_statementsDispatched > 0);
-    U16 currentCmdIndex = static_cast<U16>((this->m_statementsDispatched) & 0xFFFF);
+    U16 currentCmdIndex = static_cast<U16>((this->m_statementsDispatched) & SeqCmdUid::INDEX_MASK);
 
     if (cmdIndex != currentCmdIndex) {
         // we were not awaiting this exact statement, it was a different one with the same opcode. coding error
@@ -411,6 +455,22 @@ void FpySequencer::seqRunIn_handler(FwIndexType portNum, const Fw::StringBase& f
 void FpySequencer::tlmWrite_handler(FwIndexType portNum,  //!< The port number
                                     U32 context           //!< The call order
 ) {
+    // only enqueue if a tlmWriteInternal message is not already on the queue
+    bool expected = false;
+    if (this->m_tlmWriteQueued.compare_exchange_strong(expected, true)) {
+        this->tlmWriteInternal_internalInterfaceInvoke();
+    }
+}
+
+//! Overflow hook for tlmWriteInternal
+void FpySequencer::tlmWriteInternal_overflowHook() {
+    this->m_tlmWriteQueued = false;
+}
+
+//! Internal interface handler for tlmWriteInternal
+void FpySequencer::tlmWriteInternal_internalInterfaceHandler() {
+    FW_ASSERT(this->m_tlmWriteQueued);
+    this->m_tlmWriteQueued = false;
     this->tlmWrite_State(static_cast<FwEnumStoreType>(this->sequencer_getState()));
     this->tlmWrite_StatementsDispatched(this->m_statementsDispatched);
     this->tlmWrite_StatementsFailed(this->m_tlm.statementsFailed);

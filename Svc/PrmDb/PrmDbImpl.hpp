@@ -20,6 +20,7 @@
 #include <Svc/PrmDb/PrmDbComponentAc.hpp>
 #include <Svc/PrmDb/PrmDb_PrmDbFileLoadStateEnumAc.hpp>
 #include <Svc/PrmDb/PrmDb_PrmDbTypeEnumAc.hpp>
+#include <Utils/Hash/Hash.hpp>
 #include <config/PrmDbImplCfg.hpp>
 #include <cstring>
 
@@ -124,13 +125,32 @@ class PrmDbImpl final : public PrmDbComponentBase {
     //!
     //!  \param fileName The name of the parameter file to read
     //!  \param dbType The type of database to read into  (active or staging)
+    //!  \param recordNumTotal Set to the number of records read from the file, including on failure
     //!  \return status success (True) / failure(False)
-    PrmLoadStatus readParamFileImpl(const Fw::StringBase& fileName, PrmDbType dbType);
+    PrmLoadStatus readParamFileImpl(const Fw::StringBase& fileName, PrmDbType dbType, U32& recordNumTotal);
+
+    //!  \brief Write the parameter file load telemetry channels
+    //!
+    //!  \param status outcome of the file load
+    //!  \param numRecords number of records read from the file
+    void writeLoadTlm(PrmDb_PrmFileLoadStatus status, U32 numRecords);
 
     //!  \brief Apply the configured sandbox directory (if any) to a file object
     //!
     //!  \param file sandboxed file to configure
     void applySandbox(Os::SandboxedFile& file) const;
+
+    //! Write one chunk of the parameter file while locked; on failure unlocks, emits PrmFileWriteError, responds
+    //! EXECUTION_ERROR
+    bool writeSaveFileChunk(Os::SandboxedFile& paramFile,
+                            const U8* data,
+                            FwSizeType size,
+                            PrmWriteError::T statusStage,
+                            PrmWriteError::T sizeStage,
+                            U32 numRecords,
+                            FwOpcodeType opCode,
+                            U32 cmdSeq,
+                            Utils::Hash& crc);
 
     //!  \brief PrmDb parameter get handler
     //!
@@ -209,6 +229,14 @@ class PrmDbImpl final : public PrmDbComponentBase {
     //!  \param opCode The opcode of this commands
     //!  \param cmdSeq The sequence number of the command
     void PRM_COMMIT_STAGED_cmdHandler(FwOpcodeType opCode, U32 cmdSeq);
+
+    //!  \brief PrmDb CLEAR_EVENT_THROTTLE command handler
+    //!
+    //!  This function clears the throttle of the PrmIdNotFound event and emits PrmDbEventThrottleCleared.
+    //!
+    //!  \param opCode The opcode of this commands
+    //!  \param cmdSeq The sequence number of the command
+    void CLEAR_EVENT_THROTTLE_cmdHandler(FwOpcodeType opCode, U32 cmdSeq);
 
     //! ----------------------------------------------------------------------
     //! Helpers for database management

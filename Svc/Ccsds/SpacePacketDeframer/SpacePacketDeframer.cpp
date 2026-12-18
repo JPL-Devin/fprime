@@ -101,6 +101,11 @@ void SpacePacketDeframer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data,
     ComCfg::FrameContext contextCopy = context;
     contextCopy.set_apid(apid);
 
+    // Extract packet type
+    U8 pktType = static_cast<U8>((header.get_packetIdentification() & SpacePacketSubfields::PktTypeMask) >>
+                                 SpacePacketSubfields::PktTypeOffset);
+    contextCopy.set_pktType(static_cast<ComCfg::SppPacketType::T>(pktType));
+
     // Extract secondary header flag
     bool hasSecHdr = (header.get_packetIdentification() & SpacePacketSubfields::SecHdrMask) != 0;
     contextCopy.set_hasSecHdr(hasSecHdr);
@@ -110,9 +115,11 @@ void SpacePacketDeframer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data,
                                        SpacePacketSubfields::SeqFlagsOffset);
     contextCopy.set_sequenceFlags(sequenceFlags);
 
-    // Validate with the ApidManager that the sequence count is correct
+    // Validate the sequence count (e.g. with the ApidManager), only if the port is connected
     U16 receivedSequenceCount = header.get_packetSequenceControl() & SpacePacketSubfields::SeqCountMask;
-    (void)this->validateApidSeqCount_out(0, apid, receivedSequenceCount);
+    if (this->isConnected_validateApidSeqCount_OutputPort(0)) {
+        (void)this->validateApidSeqCount_out(0, apid, receivedSequenceCount);
+    }
     contextCopy.set_sequenceCount(receivedSequenceCount);
 
     // Set data buffer to be of the encapsulated data: HEADER (6 bytes) | PACKET DATA

@@ -19,23 +19,24 @@ automatically incorporated into the build by the build system.
 The Docs directory contains documentation related to the design and
 usage of the F′ framework.
 
+## default/config
+
+The `default/config` directory contains the default FPP and header files used to
+configure various properties of the architecture. Projects do not modify these files; they
+override individual files through the build system to tune the architecture for a
+particular deployment, as described in
+[Configuration Modules](../build-system/configuration.md). The individual settings are
+described in [Configuring F´](../framework/configuring-fprime.md).
+
+The file AcConstants.fpp contains a set of values for variables used in
+the code generation. Using this file allows component features like opcodes
+and port numbers to be changed without modifying the component FPP itself. 
+
 ## Fw
 
 The Fw directory is the location of framework code and base classes.
 This code should not be modified by developers using the framework. The code generation relies on
 the types declared to construct the entities in the architecture.
-
-### config
-
-The config directory contains header files used to
-configure various properties of the architecture. The developer can
-modify the file to tune the architecture for the requirements of a
-particular deployment environment. The contents are described in Section
-9.
-
-The file AcConstants.fpp contains a set of values for variables used in
-the code generation. Using this file allows component features like opcodes
-and port numbers to be changed without modifying the component FPP itself. 
 
 ### Types
 
@@ -409,26 +410,6 @@ represent what an adapter might do when writing application-specific
 logic. An adapter would use the framework layers, drivers, and services
 that are meant to be reusable, along with application components for a
 particular task.
-
-### BlockDriver
-
-This represents a hardware driver that accepts buffers of data to send
-to a device, and sends buffers that it receives from the device. Since
-there is no real hardware behind the driver, the driver takes any
-incoming data buffers from the input port and sends them out the output
-port.
-
-### SendBuffApp
-
-This passive component represents a part of the application that sends
-data to a consumer. It runs periodically in a rate group and sends a
-packet upon command. It uses the driver described in Section 5.6.1.
-
-### RecvBuffApp
-
-This active component represents a part of the application that receives
-data from a sender, in this case SendBuffApp. It receives a buffer from
-the driver.
 
 ### Top
 

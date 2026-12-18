@@ -25,6 +25,7 @@ namespace Svc {
 // Forward declaration for UTs
 namespace Logging {
 class CloseFileTester;
+class FlushFileTester;
 class SendBuffersTester;
 class OnOffTester;
 class TruncateTester;
@@ -36,6 +37,7 @@ class BufferLoggerTester;
 class BufferLogger final : public BufferLoggerComponentBase {
     friend class BufferLoggerTester;
     friend class Svc::Logging::CloseFileTester;
+    friend class Svc::Logging::FlushFileTester;
     friend class Svc::Logging::SendBuffersTester;
     friend class Svc::Logging::OnOffTester;
     friend class Svc::Logging::TruncateTester;
@@ -202,12 +204,6 @@ class BufferLogger final : public BufferLoggerComponentBase {
     //!
     void pingIn_handler(const FwIndexType portNum,  //!< The port number
                         U32 key                     //!< Value to return to pinger
-    );
-
-    //! Handler implementation for schedIn
-    //!
-    void schedIn_handler(const FwIndexType portNum, /*!< The port number*/
-                         U32 context                /*!< The call order*/
     );
 
   private:

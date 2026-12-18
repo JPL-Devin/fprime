@@ -6,100 +6,135 @@
 #define Os_Mutex_hpp
 
 #include <Fw/FPrimeBasicTypes.hpp>
+#include <Fw/Types/Assert.hpp>
+#include <Os/Interfaces/MutexUserInterface.hpp>
 #include <Os/Os.hpp>
+#include "config/MutexSelection.hpp"
+#ifdef BUILD_UT
+#include <Os/test/ut/implementations/UtMutex.hpp>
+#endif
 
 namespace Os {
 
-struct MutexHandle {};
+template <typename T>
+class MutexCommon;
 
-class MutexInterface {
+#ifdef BUILD_UT
+//! \brief Os::Mutex in unit test builds: wraps the implementation selected in config/MutexSelection.hpp in the
+//! test-only UtMutex, so that tests may intercept its calls
+using Mutex = MutexCommon<Ut::Mutex::UtMutex>;
+#else
+//! \brief Os::Mutex: the common class on the implementation selected in config/MutexSelection.hpp
+using Mutex = MutexCommon<Selected::Mutex>;
+#endif
+
+//! \brief Os::Mutex wrapper around the implementation `T` selected at compile time
+//!
+//! Holds the implementation by value and forwards every operation to it. `Os::Mutex` is this class instantiated on
+//! the implementation selected in config/MutexSelection.hpp.
+template <typename T>
+class MutexCommon final : public MutexUserInterface {
   public:
-    enum Status {
-        OP_OK,           //!< Operation was successful
-        ERROR_BUSY,      //!< Mutex is busy
-        ERROR_DEADLOCK,  //!< Deadlock condition detected
-        NOT_SUPPORTED,   //!< Mutex does not support operation
-        ERROR_OTHER      //!< All other errors
-    };
-
-    //! \brief default constructor
-    MutexInterface() = default;
-
-    //! \brief default virtual destructor
-    virtual ~MutexInterface() = default;
+    MutexCommon() = default;   //!<  Constructor. Mutex is unlocked when created
+    ~MutexCommon() = default;  //!<  Destructor
 
     //! \brief copy constructor is forbidden
-    MutexInterface(const MutexInterface& other) = delete;
-
-    //! \brief copy constructor is forbidden
-    MutexInterface(const MutexInterface* other) = delete;
+    MutexCommon(const MutexCommon& other) = delete;
 
     //! \brief assignment operator is forbidden
-    MutexInterface& operator=(const MutexInterface& other) = delete;
+    MutexCommon& operator=(const MutexCommon& other) = delete;
 
     //! \brief return the underlying mutex handle (implementation specific)
     //! \return internal mutex handle representation
-    virtual MutexHandle* getHandle() = 0;
+    MutexHandle* getHandle();
 
-    //! \brief provide a pointer to a Mutex delegate object
-    static MutexInterface* getDelegate(MutexHandleStorage& aligned_new_memory);
+    Status take();     //!<  lock the mutex and get return status
+    Status release();  //!<  unlock the mutex and get return status
 
-    virtual Status take() = 0;     //!<  lock the mutex return status
-    virtual Status release() = 0;  //!<  unlock the mutex return status
-};
+    //! \brief lock the mutex and assert success
+    void lock();
 
-class Mutex final : public MutexInterface {
-  public:
-    Mutex();         //!<  Constructor. Mutex is unlocked when created
-    ~Mutex() final;  //!<  Destructor
+    //! \brief unlock the mutex and assert success
+    void unLock();
 
-    //! \brief return the underlying mutex handle (implementation specific)
-    //! \return internal mutex handle representation
-    MutexHandle* getHandle() override;
-
-    Status take() override;            //!<  lock the mutex and get return status
-    Status release() override;         //!<  unlock the mutex and get return status
-    void lock();                       //!<  lock the mutex and assert success
-    void unLock();                     //!<  unlock the mutex and assert success
-    void unlock() { this->unLock(); }  //!<  alias for unLock to meet BasicLockable requirements
+    //! \brief alias for unLock to meet BasicLockable requirements
+    void unlock();
 
   private:
-    // This section is used to store the implementation-defined mutex handle. To Os::Mutex and fprime, this type is
-    // opaque and thus normal allocation cannot be done. Instead, we allow the implementor to store then handle in
-    // the byte-array here and set `handle` to that address for storage.
-    //
-    alignas(FW_HANDLE_ALIGNMENT) MutexHandleStorage m_handle_storage;  //!< Mutex handle storage
-    MutexInterface& m_delegate;                                        //!< Delegate for the real implementation
+    T m_delegate;  //!< Delegate for the real implementation
 };
+
 //! \brief locks a mutex within the current scope
 //!
-//! The scope lock will lock the associated mutex immediately and will ensure the mutex is unlock when the scope lock
-//! is destroyed.
-//!
-//! \warning it is unadvisable to dynamically allocate ScopeLock as this violates the implied usage.
-class ScopeLock {
+//! The scope lock will lock the associated mutex immediately on construction, and will unlock the mutex when the
+//! scoped lock is destroyed. `Os::ScopeLock` is this class instantiated on `Os::Mutex`.
+template <typename M>
+class ScopeLockCommon {
   public:
     //! \brief construct the scope lock
     //!
-    //! Will lock the supplied mutex and will unlock the mutex when this object goes out of scope.
-    //! \param mutex
-    explicit ScopeLock(Mutex& mutex);
+    //! Constructs the scope lock. The mutex will be locked on construction and unlocked on destruction.
+    //!
+    //! \param mutex: mutex to lock/unlock within the scope
+    explicit ScopeLockCommon(M& mutex) : m_mutex(mutex) { this->m_mutex.lock(); }
 
-    //!\brief unlock the scoped mutex
-    ~ScopeLock();
-
-    //! \brief copy constructor is forbidden
-    ScopeLock(const ScopeLock& other) = delete;
+    //! \brief destroy the scope lock, unlocking the mutex
+    ~ScopeLockCommon() { this->m_mutex.unLock(); }
 
     //! \brief copy constructor is forbidden
-    ScopeLock(const ScopeLock* other) = delete;
+    ScopeLockCommon(const ScopeLockCommon& other) = delete;
+
+    //! \brief copy constructor is forbidden
+    ScopeLockCommon(const ScopeLockCommon* other) = delete;
 
     //! \brief assignment operator is forbidden
-    ScopeLock& operator=(const ScopeLock& other) = delete;
+    ScopeLockCommon& operator=(const ScopeLockCommon& other) = delete;
 
   private:
-    Mutex& m_mutex;  //!< Stores the mutex reference
+    M& m_mutex;  //!< Stores the mutex reference
 };
+
+//! \brief scope lock of the selected Os::Mutex
+using ScopeLock = ScopeLockCommon<Mutex>;
+
 }  // namespace Os
 
-#endif
+namespace Os {
+
+template <typename T>
+MutexHandle* MutexCommon<T>::getHandle() {
+    return this->m_delegate.getHandle();
+}
+
+template <typename T>
+typename MutexCommon<T>::Status MutexCommon<T>::take() {
+    return this->m_delegate.take();
+}
+
+template <typename T>
+typename MutexCommon<T>::Status MutexCommon<T>::release() {
+    return this->m_delegate.release();
+}
+
+template <typename T>
+void MutexCommon<T>::lock() {
+    const Status status = this->take();
+    FW_ASSERT(status == Status::OP_OK, static_cast<FwAssertArgType>(reinterpret_cast<PlatformPointerCastType>(this)),
+              status);
+}
+
+template <typename T>
+void MutexCommon<T>::unLock() {
+    const Status status = this->release();
+    FW_ASSERT(status == Status::OP_OK, static_cast<FwAssertArgType>(reinterpret_cast<PlatformPointerCastType>(this)),
+              status);
+}
+
+template <typename T>
+void MutexCommon<T>::unlock() {
+    this->unLock();
+}
+
+}  // namespace Os
+
+#endif  // Os_Mutex_hpp

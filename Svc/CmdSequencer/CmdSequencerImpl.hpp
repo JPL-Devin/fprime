@@ -13,8 +13,10 @@
 
 #include <Utils/Hash/Hash.hpp>
 #include "Fw/Com/ComBuffer.hpp"
+#include "Fw/Types/FileNameString.hpp"
 #include "Fw/Types/MemAllocator.hpp"
 #include "Os/File.hpp"
+#include "Os/FilePathUtils.hpp"
 #include "Os/ValidateFile.hpp"
 #include "Svc/CmdSequencer/CmdSequencerComponentAc.hpp"
 #include "Svc/Seq/BlockStateEnumAc.hpp"
@@ -162,15 +164,19 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
 
           public:
             //! The file size
+            // NOLINTNEXTLINE(fprime-public-data-member): Header is a plain data struct with no invariant
             U32 m_fileSize;
 
             //! The number of records in the sequence
+            // NOLINTNEXTLINE(fprime-public-data-member): Header is a plain data struct with no invariant
             U32 m_numRecords;
 
             //! The time base of the sequence
+            // NOLINTNEXTLINE(fprime-public-data-member): Header is a plain data struct with no invariant
             TimeBase m_timeBase;
 
             //! The context of the sequence
+            // NOLINTNEXTLINE(fprime-public-data-member): Header is a plain data struct with no invariant
             FwTimeContextStoreType m_timeContext;
         };
 
@@ -216,7 +222,7 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
 
         //! Get the file name
         //! \return The file name
-        Fw::CmdStringArg& getFileName();
+        Fw::FileNameString& getFileName();
 
         //! Get the log file name
         //! \return The log file name
@@ -260,7 +266,7 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
         Events m_events;
 
         //! The sequence file name
-        Fw::CmdStringArg m_fileName;
+        Fw::FileNameString m_fileName;
 
         //! Copy of file name for events
         Fw::LogStringArg m_logFileName;
@@ -379,7 +385,7 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
         );
 
         //! Deserialize a time tag
-        //! \return Serialize status
+        //! \return Serialize status; FW_DESERIALIZE_FORMAT_ERROR if microseconds >= 1000000
         Fw::SerializeStatus deserializeTimeTag(Fw::Time& timeTag  //!< The time tag
         );
 
@@ -441,6 +447,14 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
         //! Clear the timer
         void clear() { this->m_state = CLEAR; }
 
+        //! Determine whether the timer is set
+        //! \return Yes or no
+        bool isSet() const { return this->m_state == SET; }
+
+        //! Get the expiration time
+        //! \return The time at which a set timer expires
+        Fw::Time getExpirationTime() const { return this->expirationTime; }
+
         //! Determine whether the timer is expired at a given time
         //! \return Yes or no
         bool isExpiredAt(Fw::Time time  //!< The time
@@ -481,6 +495,13 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
     //! to load and run sequences. By default, it uses an FPrimeSequence
     //! object.
     void setSequenceFormat(Sequence& sequence  //!< The sequence object
+    );
+
+    //! (Optional) Restrict sequence file loads to a directory.
+    //! Every sequence load (CS_RUN, CS_VALIDATE, seqRunIn, seqDispatchIn) whose file name
+    //! resolves outside the directory is rejected with CS_FileOutsideSandbox before the file
+    //! is opened. Until this is called, any path is allowed.
+    void configureSandbox(const char* directory  //!< The allowed directory (absolute, or relative to CWD)
     );
 
     //! Give the sequence a memory buffer.
@@ -650,8 +671,18 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
     void setCmdTimeout(const Fw::Time& currentTime  //!< The current time
     );
 
-    //! Sequence run helper
+    //! Check a sequence file name against the configured sandbox directory, if any.
+    //! Emits CS_FileOutsideSandbox and counts an error on rejection.
+    //! \return true if the file may be opened
+    bool checkSandbox(const Fw::ConstStringBase& fileName  //!< The file name
+    );
+
+    //! Shared body of the seqRunIn and seqDispatchIn handlers
     void doSequenceRun(const Fw::StringBase& fileName);
+
+    //! Answer a rejected seqRunIn / seqDispatchIn request with EXECUTION_ERROR on seqDone,
+    //! if that port is connected
+    void rejectSequenceRun();
 
   private:
     // ----------------------------------------------------------------------
@@ -695,7 +726,7 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
     U32 m_sequencesCompletedCount;
 
     //! timeout value
-    U32 m_timeout;
+    U32 m_timeoutSeconds;
 
     //! timeout timer
     Timer m_cmdTimeoutTimer;
@@ -705,6 +736,12 @@ class CmdSequencerComponentImpl final : public CmdSequencerComponentBase {
     FwOpcodeType m_opCode;
     U32 m_cmdSeq;
     bool m_join_waiting;
+
+    //! Directory sequence file loads are restricted to (resolved, with trailing '/')
+    char m_sandboxDir[Os::FilePathUtils::MAX_PATH_LENGTH];
+
+    //! Whether configureSandbox() has been called; until then any path is allowed
+    bool m_sandboxConfigured;
 
     //! Telemetry to update sequence not running
     const Fw::String NO_SEQ{"<no seq>"};

@@ -57,8 +57,8 @@ pub fn main() {
     // Fail the sequence if a dispatched command does not respond OK
     set_fail_mode(FailMode::Checked);
 
-    // Do not fail the sequence. Pass the return to 
-    // set_fail_mode(FailMode::Checked);
+    // Or let responses bubble up to the caller instead of failing the sequence:
+    // set_fail_mode(FailMode::Permissive);
 
     message(EventSeverity::ActivityHigh, "starting safing");
 
@@ -128,12 +128,12 @@ fprime-wasm verify
 
 > [!TIP]
 > For what a sequence costs for uplink and on board see
-> [Advanced Sequence Size In F´](./wasm-size.md).
+> [Rust Advanced Sequence Size In F´](./wasm-size.md).
 
 ## Running The Sequence
 
 Once uploaded, the sequence is run with the `.RUN` command of any `Svc.WasmSequencer` instance. Here we run the
-`wasmSeq` instance's `.RUN` command on `safing.wasm`, waiting for it to finish, with no arguments:
+`wasmSeq` instance's `.RUN` command on `safing.wasm`, waiting for it to finish:
 
 ```
 wasmSeq.RUN "safing.wasm", BLOCK
@@ -160,3 +160,25 @@ Other commands control the sequence while it runs, or stage sequences ahead of t
 the file, and let one sequence call into another that was loaded first. See the
 [SDD](../../../Svc/WasmSequencer/docs/sdd.md) for multi-module sequences and for the project-defined serial ports a
 sequence uses to talk to components outside the standard framework interfaces.
+
+## Resolving A Backtrace
+
+The sequencer reports the sequence's call stack as interpreter program counters (PCs), innermost first:
+
+- `CommandComplete` / `CommandError`: once per command the sequence sends, when its response returns.
+- `SequenceTrapped`, `SequencePanic` and `SequenceHostFailure`: where a failed sequence stopped, such as the
+  command whose response timed out.
+- `SequenceBacktrace` (`DIAGNOSTIC`, filtered by default): at each telemetry or parameter read, only while the
+  `READ_BACKTRACE_ENABLED` parameter is set (default `false`).
+
+Only the innermost `Wasm.BACKTRACE_DEPTH` frames are carried; unused slots are zero. A release build writes a symbol
+file (`<sequence>.sym`) next to the `.wasm`. It is not uplinked, but `fprime-wasm backtrace` uses it to resolve the
+PCs from an event to source lines:
+
+```
+fprime-wasm backtrace safing --pc 0xfb,0x1c8
+```
+
+> [!NOTE]
+> PCs are numbered across every module loaded into the sequencer, so they resolve directly only when a single
+> sequence is loaded (for example with `RUN`).

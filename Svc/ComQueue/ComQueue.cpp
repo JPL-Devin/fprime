@@ -34,12 +34,20 @@ ComQueue ::ComQueue(const char* const compName)
     : ComQueueComponentBase(compName),
       m_state(WAITING),
       m_buffer_state(OWNED),
+      m_runQueued(false),
       m_allocationId(static_cast<FwEnumStoreType>(-1)),
       m_allocator(nullptr),
       m_allocation(nullptr) {
-    // Initialize throttles to "off"
+    // Initialize throttles to "off" and managed-queue drop counters to zero
     for (FwIndexType i = 0; i < TOTAL_PORT_COUNT; i++) {
         this->m_throttle[i] = false;
+        this->m_managedDrops[i] = 0;
+    }
+    for (FwIndexType i = 0; i < COM_PORT_COUNT; i++) {
+        this->m_comIngressDrops[i].store(0, std::memory_order_relaxed);
+    }
+    for (FwIndexType i = 0; i < BUFFER_PORT_COUNT; i++) {
+        this->m_buffIngressDrops[i].store(0, std::memory_order_relaxed);
     }
 
     static_assert(TOTAL_PORT_COUNT >= 1, "ComQueue must have more than one port");
@@ -86,6 +94,7 @@ void ComQueue::configure(const QueueConfigurationTable& queueConfig,
                 // Set up the queue metadata object in order to track priority, depth, index into the queue list of the
                 // backing queue object, and message size. Both index and message size are calculated where priority and
                 // depth are copied from the configuration object.
+                FW_ASSERT(currentPriorityIndex < TOTAL_PORT_COUNT, static_cast<FwAssertArgType>(currentPriorityIndex));
                 QueueMetadata& entry = this->m_prioritizedList[currentPriorityIndex];
                 entry.priority = queueConfig.entries[entryIndex].priority;
                 entry.depth = queueConfig.entries[entryIndex].depth;
@@ -298,6 +307,18 @@ void ComQueue::comStatusIn_handler(const FwIndexType portNum, Fw::Success& condi
 }
 
 void ComQueue::run_handler(const FwIndexType portNum, U32 context) {
+    bool expected = false;
+    if (this->m_runQueued.compare_exchange_strong(expected, true)) {
+        this->runInternal_internalInterfaceInvoke();
+    }
+}
+
+void ComQueue::runInternal_overflowHook() {
+    this->m_runQueued = false;
+}
+
+void ComQueue::runInternal_internalInterfaceHandler() {
+    this->m_runQueued = false;
     // Downlink the high-water marks for the Fw::ComBuffer array types. Disabled (depth 0) queues report 0.
     ComQueueDepth comQueueDepth;
     FW_ASSERT(comQueueDepth.SIZE <= COM_PORT_COUNT, static_cast<FwAssertArgType>(comQueueDepth.SIZE));
@@ -324,6 +345,35 @@ void ComQueue::run_handler(const FwIndexType portNum, U32 context) {
         }
     }
     this->tlmWrite_buffQueueDepth(buffQueueDepth);
+
+    ComQueueIngressDrops comIngressDropped;
+    FW_ASSERT(comIngressDropped.SIZE <= COM_PORT_COUNT, static_cast<FwAssertArgType>(comIngressDropped.SIZE));
+    for (U32 i = 0; i < comIngressDropped.SIZE; i++) {
+        comIngressDropped[i] = this->m_comIngressDrops[i].load(std::memory_order_relaxed);
+    }
+    this->tlmWrite_comIngressDropped(comIngressDropped);
+
+    BuffQueueIngressDrops buffIngressDropped;
+    FW_ASSERT(buffIngressDropped.SIZE <= BUFFER_PORT_COUNT, static_cast<FwAssertArgType>(buffIngressDropped.SIZE));
+    for (U32 i = 0; i < buffIngressDropped.SIZE; i++) {
+        buffIngressDropped[i] = this->m_buffIngressDrops[i].load(std::memory_order_relaxed);
+    }
+    this->tlmWrite_buffIngressDropped(buffIngressDropped);
+
+    ComQueueManagedDrops comManagedDropped;
+    FW_ASSERT(comManagedDropped.SIZE <= COM_PORT_COUNT, static_cast<FwAssertArgType>(comManagedDropped.SIZE));
+    for (U32 i = 0; i < comManagedDropped.SIZE; i++) {
+        comManagedDropped[i] = this->m_managedDrops[i];
+    }
+    this->tlmWrite_comManagedDropped(comManagedDropped);
+
+    BuffQueueManagedDrops buffManagedDropped;
+    FW_ASSERT((buffManagedDropped.SIZE + COM_PORT_COUNT) <= TOTAL_PORT_COUNT,
+              static_cast<FwAssertArgType>(buffManagedDropped.SIZE));
+    for (U32 i = 0; i < buffManagedDropped.SIZE; i++) {
+        buffManagedDropped[i] = this->m_managedDrops[COM_PORT_COUNT + i];
+    }
+    this->tlmWrite_buffManagedDropped(buffManagedDropped);
 }
 
 void ComQueue ::dataReturnIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {
@@ -351,15 +401,34 @@ void ComQueue ::dataReturnIn_handler(FwIndexType portNum, Fw::Buffer& data, cons
 // Hook implementations for typed async input ports
 // ----------------------------------------------------------------------
 
+void ComQueue::comPacketQueueIn_overflowHook(FwIndexType portNum, Fw::ComBuffer& data, U32 context) {
+    FW_ASSERT(portNum >= 0 && portNum < COM_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
+    (void)data;
+    (void)context;
+    (void)this->m_comIngressDrops[portNum].fetch_add(1, std::memory_order_relaxed);
+}
+
 void ComQueue::bufferQueueIn_overflowHook(FwIndexType portNum, Fw::Buffer& fwBuffer) {
     FW_ASSERT(portNum >= 0 && portNum < BUFFER_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
+    (void)this->m_buffIngressDrops[portNum].fetch_add(1, std::memory_order_relaxed);
     this->bufferReturnOut_out(portNum, fwBuffer);
+}
+
+void ComQueue::comPacketQueueWithContextIn_overflowHook(FwIndexType portNum,
+                                                        Fw::ComBuffer& data,
+                                                        const ComCfg::FrameContext& context) {
+    FW_ASSERT(portNum >= 0 && portNum < COM_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
+    (void)data;
+    (void)context;
+    (void)this->m_comIngressDrops[portNum].fetch_add(1, std::memory_order_relaxed);
 }
 
 void ComQueue::bufferQueueWithContextIn_overflowHook(FwIndexType portNum,
                                                      Fw::Buffer& data,
                                                      const ComCfg::FrameContext& context) {
     FW_ASSERT(portNum >= 0 && portNum < BUFFER_PORT_COUNT, static_cast<FwAssertArgType>(portNum));
+    (void)context;
+    (void)this->m_buffIngressDrops[portNum].fetch_add(1, std::memory_order_relaxed);
     this->bufferReturnOut_out(portNum, data);
 }
 
@@ -436,8 +505,10 @@ bool ComQueue::handleEnqueueStatus(const FwIndexType queueNum,
                                    const FwIndexType portNum,
                                    const bool preEmptiveOverflow,
                                    const Fw::SerializeStatus status) {
+    FW_ASSERT((queueNum >= 0) && (queueNum < TOTAL_PORT_COUNT), static_cast<FwAssertArgType>(queueNum));
     if (preEmptiveOverflow || status == Fw::FW_SERIALIZE_NO_ROOM_LEFT ||
         status == Fw::FW_SERIALIZE_DISCARDED_EXISTING) {
+        ++this->m_managedDrops[queueNum];
         if (!this->m_throttle[queueNum]) {
             this->log_WARNING_HI_QueueOverflow(queueType, portNum);
             this->m_throttle[queueNum] = true;
@@ -519,6 +590,7 @@ void ComQueue::processQueue() {
     // is done within this loop.
     for (priorityIndex = 0; priorityIndex < TOTAL_PORT_COUNT; priorityIndex++) {
         QueueMetadata& entry = this->m_prioritizedList[priorityIndex];
+        FW_ASSERT((entry.index >= 0) && (entry.index < TOTAL_PORT_COUNT), static_cast<FwAssertArgType>(entry.index));
         Types::Queue& queue = this->m_queues[entry.index];
 
         // Continue onto next prioritized queue if the current queue is disabled (depth 0) or holds no items

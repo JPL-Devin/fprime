@@ -4,11 +4,11 @@ This file is the **single source of truth** for how every F Prime PR
 review agent (reviewer or aggregator) behaves on the GitHub side.
 Every agent that participates in the multi-agent review flow — the
 orchestrator plus every `role: reviewer` or `role: aggregator` entry in
-`_shared/agent-registry.yml` — opens its body with "Apply the review
-contract in `_shared/review-contract.md`." and follows the rules
+`.github/agents/_shared/agent-registry.yml` — opens its body with "Apply the review
+contract in `.github/agents/_shared/review-contract.md`." and follows the rules
 below.
 
-If a per-agent file in the multi-agent flow disagrees with this
+If an agent file in the multi-agent flow disagrees with this
 contract, the contract wins.
 
 ---
@@ -64,7 +64,34 @@ not "this comment has a suggestion block".
 **No defaulting to `could fix`** when a fix is unavailable — severity
 drives the tag.
 
-Decision tree and worked examples live in `.github/skills/triage-classifier/SKILL.md`.
+Decision tree and worked examples live in `.claude/skills/triage-classifier/SKILL.md`.
+
+### 1a. Tag by consequence, never by effort spent
+
+The review effort budget (§13) governs how much an agent
+**investigates**; it never governs how it **tags** what it found. A
+finding reached cheaply is tagged exactly as one reached expensively.
+
+These consequences are `**must fix**` whenever the agent can
+demonstrate them from its own rationale — not `suggestion`:
+
+- A reachable `FW_ASSERT`, bound violation, or out-of-range index
+  driven by a ground-settable or uplinked value.
+- A code path that reports success (return status, event, telemetry)
+  for an operation that in fact failed or was rejected.
+- A documented claim (component `docs/sdd.md`, user manual, Doxygen
+  comment) this PR makes false — including a superseded sentence left
+  standing beside its replacement.
+- A new ground-facing command, event, telemetry channel, or parameter
+  absent from the document that enumerates them.
+- State left inconsistent on an error path.
+- A behavior change to an existing topology or deployment whose owner
+  has not signed off.
+
+When an agent judges one of the above to be below `must fix`, it says
+why in the comment's prose. The aggregator re-tags on consequence at
+aggregation time (§14), so an under-tagged finding is corrected rather
+than lost — but the reviewer tags correctly in the first place.
 
 ---
 
@@ -85,7 +112,15 @@ Review body shape (the ONLY content in the review body):
 <!-- verdict: Go | No-Go -->
 <!-- run: N -->
 <!-- since_last_run: {"resolved": X, "still_open": Y, "newly_added": Z, "incorrect_fix": W, "improperly_resolved": V, "disagreements": U} -->
+<!-- unexplored_below_must_fix: N -->
+<!-- ledger_rows: N -->
 ```
+
+`unexplored_below_must_fix` is the count of below-must-fix candidate
+sites the lens deliberately left unexplored under the effort budget
+(§13b); it is `0` for an exempt lens (§13d) and tells a maintainer how
+much nit-tier surface was traded away for cost. `ledger_rows` is the
+size of the lens's enumerate-then-evaluate ledger (§13e).
 
 This metadata is machine-readable by the aggregator but invisible to
 human reviewers browsing the PR. The visible output of each reviewer
@@ -108,6 +143,10 @@ is absent (metadata written before this field existed).
 - The **outstanding** count = currently-unresolved findings (sum
   across tag tiers). On run 1 it equals the sum of the four tag
   counts; on later runs it drops as the author fixes things.
+- These are metadata semantics. The aggregator's visible per-agent
+  table renders currently-open counts per tag computed from thread
+  state, and carries the cumulative sum as `raised (all runs)` in its
+  Since last run block (`review-summary` §5b).
 
 ### Verdict (Go / No-Go)
 
@@ -167,13 +206,13 @@ Cell-content rules:
 If the supply-chain agent FAILED (orchestrator reports
 `FAILED: <reason>`), the agent's review (with hidden metadata) is not
 posted and the aggregator handles surfaces emission as an error case
-(see `review-summary.agent.md` §5).
+(see `review-summary` §5).
 
 ---
 
 ## 3. "Introduced by this PR"
 
-Lives in `.github/skills/pr-diff-scoping/SKILL.md`. Summary:
+Lives in `.claude/skills/pr-diff-scoping/SKILL.md`. Summary:
 
 1. Offending line is added or modified in the PR diff → introduced.
 2. Offending line is unchanged, but a new caller added by the PR widens
@@ -187,13 +226,13 @@ Lives in `.github/skills/pr-diff-scoping/SKILL.md`. Summary:
 ## 4. Low-confidence findings + maintainer ping
 
 When an agent is below its internal confidence threshold (rubrics live
-in each agent's `.agent.md`):
+in each agent's `.claude/agents/<name>.md`):
 
 1. **Still pick the appropriate triage tag** on severity grounds —
    `**must fix**`, `**suggestion**`, or `**could fix**`. Never silently
    downgrade or drop (see §8, Priority 1).
 2. **Append a maintainer ping** at the end of the comment body, sourced
-   from `.github/skills/maintainer-lookup/SKILL.md`:
+   from `.claude/skills/maintainer-lookup/SKILL.md`:
 
    ```
    cc @<maintainer1> @<maintainer2> — low-confidence finding, please confirm.
@@ -218,9 +257,10 @@ Sub-agent thanks is **not** posted on GitHub and **not** in any agent's
 working response. It lives exclusively in the kickoff prompt the
 orchestrator sends to each sub-agent on invocation.
 
-- The orchestrator agent (`review-orchestrator.agent.md`) carries
-  kickoff prompt templates in its body, one per sub-agent it invokes.
-- Each template opens with a brief, sincere thanks line.
+- The orchestrator agent (`review-orchestrator`) carries the
+  session preamble and one per-lens directive block per reviewer in
+  its body; one kickoff prompt is assembled per review session.
+- Each session preamble opens with a brief, sincere thanks line.
 - Neither the orchestrator nor the sub-agents render this thanks to
   the human operator or post it on GitHub.
 
@@ -268,14 +308,15 @@ site-key = sha256(file_path + "|" + anchor)
 ```
 
 `file_path` and `anchor` are computed exactly as for the finding-key
-(§7 / `.github/skills/re-review-state/SKILL.md` §2). Two comments with the
+(§7 / `.claude/skills/re-review-state/SKILL.md` §2). Two comments with the
 same site-key are anchored to the same spot; whether they are the
 same *issue* is decided by the concurrence rule below. Footers that
 carry a site-key use the `v2` marker (§9); `v1` footers without a
 site-key remain valid and readable.
 
-**First-poster-wins concurrence rule.** Reviewers run sequentially in
-a fixed order (orchestrator §Sequence). During Phase A each reviewer
+**First-poster-wins concurrence rule.** Reviewer sessions run
+sequentially in a fixed order, and the lenses inside a session run in
+registry order (orchestrator §Sequence, §13a). During Phase A each reviewer
 inventories **all** agents' prior inline comments on the PR (any
 `fprime-agent:` footer, not just its own), indexed by site-key.
 Before posting a new finding, the reviewer checks for an existing
@@ -304,7 +345,7 @@ de-duplication post-pass on every run: it groups open agent-authored
 threads by site-key, detects duplicates the concurrence rule missed,
 replies on each non-canonical duplicate with a link to the canonical
 thread, and resolves it. Mechanics and canonical-thread election live
-in `review-summary.agent.md` §5h. Reviewers MUST NOT un-resolve a
+in `review-summary` §5h. Reviewers MUST NOT un-resolve a
 thread closed by the aggregator's `reply-kind: duplicate-close` reply;
 they track their finding on the linked canonical thread instead.
 
@@ -314,7 +355,7 @@ they track their finding on the linked canonical thread instead.
 
 When an agent runs on a PR whose head has new commits since the
 agent's prior run, it executes phases A–D in order. Mechanics live in
-`.github/skills/re-review-state/SKILL.md`.
+`.claude/skills/re-review-state/SKILL.md`.
 
 ### Phase A — Inventory prior comments
 
@@ -359,7 +400,7 @@ the agent also fetches via GraphQL:
 Resolution status drives the maintainer-adjudicated and
 improperly-resolved cases below — `resolvedBy.login` is checked
 against the core-maintainer set from
-`.github/skills/maintainer-lookup/SKILL.md` §1b; the reply chain
+`.claude/skills/maintainer-lookup/SKILL.md` §1b; the reply chain
 drives disagreement handling (see §11).
 
 ### Phase B — Run scope checker on the new head
@@ -377,7 +418,7 @@ if the line is absent). Then:
 - **Below-must-fix new findings** (`suggestion`, `could fix`,
   `future work`) are in scope only where the incremental diff
   `<last_reviewed_head>...<head>` reaches, applying the same
-  introduced/preexisting rules as `.github/skills/pr-diff-scoping/SKILL.md`
+  introduced/preexisting rules as `.claude/skills/pr-diff-scoping/SKILL.md`
   with the incremental diff in place of the PR diff: a line added or
   modified since the last review, or unchanged code newly reached by
   such a line. Below-must-fix issues on code untouched since
@@ -395,7 +436,7 @@ if the line is absent). Then:
 The point is that a re-run responds to what the author changed:
 reposting low-severity observations on code the author has not
 touched since the last pass is churn, not review. Mechanics live in
-`.github/skills/re-review-state/SKILL.md` §2a.
+`.claude/skills/re-review-state/SKILL.md` §2a.
 
 ### Phase C — Match and act
 
@@ -604,6 +645,24 @@ agent's tag is stricter than the thread's current tag. One
 concurrence reply per agent per thread; the `reply-kind: concurrence`
 attribute is the de-dup key on later runs.
 
+### Severity-promotion reply (severity reconciliation, §14)
+
+Posted by the aggregator on a thread whose finding it promoted to
+`**must fix**` on the strength of the finding's own rationale.
+
+```
+[Summary] **Promoted to must fix** — <the §1a consequence the rationale demonstrates, ≤ 1 line>.
+
+The summary counts this finding as `must fix`; the original tag above stands as posted.
+
+<!-- fprime-review-summary; site-key: <skey>; v2; reply-kind: severity-promotion -->
+```
+
+One severity-promotion reply per thread, ever; the `reply-kind`
+attribute is the de-dup key across runs. Reviewers do not treat this
+reply as contributor pushback (§11) and never un-resolve or re-tag
+because of it.
+
 ---
 
 ## 10. Posting mechanics
@@ -611,7 +670,7 @@ attribute is the de-dup key on later runs.
 Inline review comments are posted through the GitHub Pull Request
 Review API. Mechanics, the suggestion-block syntax, the GraphQL
 mutations (`resolveReviewThread`, `unresolveReviewThread`), and the
-`TOKEN` env var live in `.github/skills/post-inline-review/SKILL.md`.
+`TOKEN` env var live in `.claude/skills/post-inline-review/SKILL.md`.
 
 Each reviewer submits a single PR review (event: `COMMENT`) whose
 body is the hidden metadata block from §2 and whose inline comments
@@ -626,7 +685,7 @@ The aggregator submits a single PR review keyed by its HTML marker
 - **`REQUEST_CHANGES`** when either verdict is `No-Go`.
 
 The review body contains the consolidated summary table (see
-`review-summary.agent.md`) and carries the
+`review-summary`) and carries the
 `<!-- reviewed_head: <sha> -->` line immediately after the marker.
 On re-runs the aggregator updates the body in place when the event
 is unchanged, and dismisses-and-resubmits only when the event flips
@@ -635,7 +694,7 @@ or the prior review is already `DISMISSED` (§6).
 On an `APPROVE` event the aggregator additionally requests the core
 maintainers (`maintainer-lookup` §1b) as reviewers, once per PR,
 recorded in its `<!-- maintainers_requested: -->` line
-(`review-summary.agent.md` §5i). No other agent requests reviewers.
+(`review-summary` §5i). No other agent requests reviewers.
 
 ---
 
@@ -668,7 +727,7 @@ is the whole point.
 1. **Reply once** on the thread using the disagreement-escalation
    reply shape (§9). One reply, no further back-and-forth.
 2. **Tag the code owner / maintainer** via
-   `.github/skills/maintainer-lookup/SKILL.md` (same 4-step lookup as §4).
+   `.claude/skills/maintainer-lookup/SKILL.md` (same 4-step lookup as §4).
 3. **Do not resolve the thread.** Leave it open for the maintainer.
 4. **Increment `disagreements escalated`** in the per-agent review's
    `since_last_run` metadata (§7 phase D).
@@ -691,15 +750,212 @@ each ping happens at most once per thread.
 
 Each entry in `agent-registry.yml` carries a `role` field:
 
-- `orchestrator` — the single human entry point. Invokes reviewers
-  and aggregator. Does not post comments itself.
+- `orchestrator` — the single human entry point. Drives the reviewer
+  sessions and then performs the aggregation itself. Posts no inline
+  comments.
 - `reviewer` — posts inline comments only (no visible summary table).
   Submits a single PR review (event: `COMMENT`) whose body contains
   only a hidden metadata block (§2) and whose inline comments are the
   findings.
 - `aggregator` — consumes per-agent hidden metadata and inline
-  comments, then submits ONE PR review with event `APPROVE` or
-  `REQUEST_CHANGES` based on the consolidated Go/No-Go verdict.
+  comments, reconciles severity (§14), then submits ONE PR review
+  with event `APPROVE` or `REQUEST_CHANGES` based on the consolidated
+  Go/No-Go verdict.
 
 The orchestrator iterates over `role: reviewer` entries to drive
-reviewers, then invokes the `role: aggregator` entry.
+reviewers, then executes the `role: aggregator` entry.
+
+**A role is a lens, not a process.** How many sessions the review
+occupies is an orchestration decision (§13) and never changes what is
+posted:
+
+- Several `role: reviewer` lenses may share one review session. Each
+  lens still posts its own inline comments under its own
+  `review_label`, its own hidden-metadata review keyed by its own
+  marker (§2), and its own run ordinal. A reader of the PR cannot tell
+  how lenses were packed.
+- The orchestrator executes the `role: aggregator` entry itself rather
+  than delegating it to a further session; the aggregator's own file
+  governs the summary's content, and while acting in that role the
+  orchestrator is bound by every aggregator rule, including the
+  prohibition on analyzing code or opening new threads. The aggregator
+  remains separately invocable for debugging.
+- Lenses never merge, share, or trade findings inside a shared
+  session. Each lens applies its own agent file and reaches its own
+  conclusions; Priority 1 (§8) binds each lens individually. Sharing a
+  session saves startup cost, not review work.
+
+---
+
+## 13. Review effort budget
+
+Review cost is dominated by session startup and by deep verification —
+full-file reads, caller tracing, reachability arguments. This section
+bounds where that effort is spent. It bounds **investigation only**;
+§1a governs tagging, and Priority 1 (§8) still forbids discarding
+anything the agent actually found.
+
+### 13a. Session packing
+
+The orchestrator packs the reviewer set into one session per
+`review_group` in `agent-registry.yml` and runs the groups in the
+fixed order that registry's header specifies. A session holds at most
+two lenses, both `lens_kind: judgement`; a `lens_kind: checklist` lens
+always runs alone. Checklist lenses walk an enumerated list over every
+hunk and measurably lose half or more of their recall when another
+lens shares their context; judgement lenses do not. A reviewer with a
+missing or unrecognized `review_group` or `lens_kind` runs in its own
+session — never folded in silently, never skipped.
+
+### 13b. Must-fix-first budget (non-exempt lenses)
+
+A missed `must fix` is an unrecoverable failure; a missed `could fix`
+or nit-tier `suggestion` is an acceptable saving. So each non-exempt
+lens sweeps its scope for candidate sites, ranks them by the worst tag
+they could plausibly carry, and spends deep verification on the
+candidates that could be `must fix` — plus any below-must-fix
+candidate cheap to confirm from context already read.
+
+- The must-fix search itself is never weakened: full-file reads and
+  caller tracing remain mandatory before asserting **or** dismissing a
+  must-fix (§CONTEXT MANDATE in the orchestrator's kickoff prompts).
+- Do not open new files or trace new call chains solely to firm up a
+  `could fix` or `future work` item. Report those when already
+  evident, and stop after roughly three per lens.
+- Note in the lens's hidden metadata how many below-must-fix
+  candidates were left unexplored:
+  `<!-- unexplored_below_must_fix: N -->`.
+
+### 13c. Slim first-pass reading (non-exempt lenses, run 1 only)
+
+On run 1 a non-exempt lens reads of this contract only §0, §1/§1a,
+§3, §4, and §8 — the sections that govern what it is looking for and
+how to tag it. The remaining sections govern posting mechanics,
+de-duplication and re-review state, which the lens follows through
+`post-inline-review` and `re-review-state` as it posts.
+
+On **run ≥ 2** this narrowing does not apply: re-review needs §6, §6a,
+§7 and §11 in full, and a lens that skipped them would repost,
+mis-resolve, or re-escalate. Each lens reads its own agent file in
+full, always; of the skills that file references, it reads the ones
+whose subject matter the diff actually touches.
+
+### 13d. Safety exemption (mandatory)
+
+A lens with `contributes_to_ci_safety: true` is **exempt from §13b
+and §13c**, whichever session it shares; a non-safety lens in the same
+session is not. It reads in full, caps nothing, and for
+every value this PR lets ground or hardware touch (commands,
+parameters, uplinked file content, sequence directives, config
+constants a deployment can change) traces that value from its entry
+point to every `FW_ASSERT`, buffer-size computation, index, and array
+write it can reach, across files and components, per
+`.claude/skills/fprime-ground-input-tracing/SKILL.md` and
+`.claude/skills/fprime-hardware-input-tracing/SKILL.md`. The rationale
+names which entry point reaches which assert.
+
+A reachable assert or bound violation driven by a ground-settable
+value is a `must fix`. Cost is never a reason to stop that trace
+early: uniformly budgeting every lens measurably lost exactly this
+finding class, which is why the exemption exists. The saving comes
+from the other lenses.
+
+### 13e. Enumerate-then-evaluate ledger (every lens)
+
+A lens that reads the diff and writes findings as it goes reports a
+different subset each run. Before writing any finding, a lens
+enumerates every unit in its scope and then evaluates each one
+explicitly:
+
+1. **List** — in the order §13f fixes — every changed hunk, and within
+   scope of the lens every changed or newly reachable `FW_ASSERT`,
+   bound, index or array write, every ground- or hardware-settable
+   value the PR introduces or re-routes, every documented claim the
+   diff could falsify, and every checklist rule the lens's agent file
+   enumerates. This is the ledger.
+2. **Disposition** each ledger row as exactly one of `finding` (with
+   the tag), `clean` (one clause why), or `out of scope` (the lens
+   whose scope covers it). No row is left blank.
+3. **Write** findings only from rows dispositioned `finding`. A
+   ledger row is not itself a finding, and never posts.
+
+The ledger is the lens's working state, kept in its own session
+output, not posted to the PR; the hidden metadata records only its
+size: `<!-- ledger_rows: N -->`. The ledger fixes *what is examined*;
+it does not lower the bar for *what is reported* — Priority 1 (§8) and
+§1a apply to every row exactly as before. Safety lenses keep the ledger
+too: it is a completeness device, not a budget.
+
+### 13f. Scripted diff and fixed reading order (every lens)
+
+A lens does not choose which files to read first. The orchestrator's
+kickoff prompt carries the changed-file list in a fixed order, and
+every lens reads in that order:
+
+1. Changed `.fpp` models, then `docs/sdd.md` and other documentation,
+   then headers, then sources, then tests, then build and CI files,
+   then everything else; alphabetical by path within each class.
+2. For each file: the whole file first (CONTEXT MANDATE), then its
+   hunks top to bottom.
+3. Only after the last file: caller tracing and the reads that
+   tracing demands, in the order the ledger rows raise them.
+
+The list and the hunks are extracted by the orchestrator once (`gh pr
+diff`, `gh api .../files`), not re-derived by each lens. A lens that
+finds a file the list omits reads it anyway and notes the omission in
+its session output; the list bounds order, never scope.
+
+---
+
+## 14. Severity reconciliation at aggregation
+
+Severity tagging is a cheap centralized judgement and an expensive
+distributed one: reviewers reliably find the defective site, then
+disagree about which tag it carries — a disagreement two runs of the
+same reviewer set exhibit against each other. The aggregator therefore
+arbitrates severity once, holding every finding and its rationale.
+
+Before composing the summary, the aggregator re-reads each outstanding
+finding's rationale and **promotes** any finding whose stated
+consequence is must-fix-tier though its reviewer tagged it lower, by
+applying the decision table below mechanically. The table is §1a's
+consequence list, one row per consequence; it lives here and in
+`review-summary` §5j only, and is never placed in a reviewer
+prompt as a filter on what to raise — a reviewer-side table measurably
+suppressed borderline findings, while the same table applied here
+removed per-run tag drift without touching recall.
+
+| The finding's own rationale demonstrates… | Tag after reconciliation |
+|---|---|
+| a reachable `FW_ASSERT`, bound violation or out-of-range index driven by a ground-settable, uplinked or hardware-supplied value | `must fix` |
+| success reported (status, event, telemetry) for an operation that failed or was rejected | `must fix` |
+| a documented claim (`docs/sdd.md`, user manual, Doxygen) the PR makes false, or a superseded sentence left beside its replacement | `must fix` |
+| a new ground-facing command, event, channel or parameter absent from the document that enumerates them | `must fix` |
+| state left inconsistent on an error path | `must fix` |
+| a behavior change to an existing topology or deployment without owner sign-off | `must fix` |
+| none of the above | the reviewer's tag stands |
+
+A row applies only when the rationale *states* the consequence — names
+the entry point, the failed operation, the false sentence. "Could
+become" or "might reach" does not match a row.
+
+- **Never demote** a reviewer's `**must fix**`. Arbitration is
+  one-directional; a maintainer resolving the thread is how a
+  disputed must-fix is settled (§0).
+- Promote on the finding's own stated rationale, not on the
+  aggregator's fresh analysis of the code. The aggregator does not
+  analyze code (`review-summary` §Role); if the rationale
+  does not demonstrate the consequence, the tag stands.
+- A promoted finding counts as `must fix` in the summary's Totals,
+  `Outstanding must-fix items`, and both verdicts (§5c) — so a
+  promotion can flip `Merge readiness` to `No-Go`.
+- Reviewer hidden-metadata counts are **not** rewritten (as in §5h):
+  each lens owns its own counts, and the aggregator adjusts only its
+  own consolidated rendering.
+- Every promotion, and every deliberate non-promotion of a finding the
+  aggregator considered, is recorded in the summary's promotion log
+  (`review-summary` §5j) so the arbitration is auditable
+  rather than silent.
+- The aggregator notes the promoted tag on the thread with one
+  `reply-kind: severity-promotion` reply (§9), once per thread ever,
+  so the maintainer reading the thread sees the tag the summary used.

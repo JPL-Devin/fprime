@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <Fw/Test/UnitTest.hpp>
+#include "STest/Random/Random.hpp"
 
 #if FW_OBJECT_REGISTRATION == 1
 static Fw::SimpleObjRegistry simpleReg;
@@ -26,10 +27,15 @@ void connectPorts(Svc::PrmDbImpl& impl, Svc::PrmDbTester& tester) {
     impl.set_Time_OutputPort(0, tester.get_from_Time(0));
     impl.set_Log_OutputPort(0, tester.get_from_Log(0));
     impl.set_LogText_OutputPort(0, tester.get_from_LogText(0));
+    impl.set_Tlm_OutputPort(0, tester.get_from_Tlm(0));
 
     // parameter ports
     tester.connect_to_getPrm(0, impl.get_getPrm_InputPort(0));
     tester.connect_to_setPrm(0, impl.get_setPrm_InputPort(0));
+
+    // ping ports
+    tester.connect_to_pingIn(0, impl.get_pingIn_InputPort(0));
+    impl.set_pingOut_OutputPort(0, tester.get_from_pingOut(0));
 
 #if FW_PORT_TRACING
     // Fw::PortBase::setTrace(true);
@@ -100,25 +106,8 @@ TEST(ParameterDbTest, NominalFileLoadTest) {
     tester.runNominalLoadFile();
 }
 
-// TEST(ParameterDbTest,RefPrmFile) {
-//
-//     Svc::PrmDbImpl impl("PrmDbImpl");
-//
-//     impl.init(10);
-//
-//     Svc::PrmDbTester tester(impl);
-//
-//     tester.init();
-//
-//     // connect ports
-//     connectPorts(impl,tester);
-//
-//     // run test to generate parameter file for reference example
-//     tester.runRefPrmFile();
-//
-// }
-
 TEST(ParameterDbTest, PrmMissingExtraParamsTest) {
+    REQUIREMENT("PRMDB-002");
     TEST_CASE(105.2.1, "Missing and too many parameters test");
     COMMENT("Attempt to read a nonexistent parameter and write too many parameters");
 
@@ -140,6 +129,7 @@ TEST(ParameterDbTest, PrmMissingExtraParamsTest) {
 }
 
 TEST(ParameterDbTest, PrmFileReadError) {
+    REQUIREMENT("PRMDB-001");
     TEST_CASE(105.2.2, "File read errors");
     COMMENT("Induce errors at various stages of reading the file");
 
@@ -161,6 +151,7 @@ TEST(ParameterDbTest, PrmFileReadError) {
 }
 
 TEST(ParameterDbTest, PrmFileWriteError) {
+    REQUIREMENT("PRMDB-004");
     TEST_CASE(105.2.3, "File write errors");
     COMMENT("Induce errors at various stages of writing the file");
 
@@ -233,6 +224,7 @@ TEST(ParameterDbTest, PrmDbCommitTest) {
 }
 
 TEST(ParameterDbTest, PrmDbFileLoadNominal) {
+    REQUIREMENT("PRMDB-001");
     Svc::PrmDbImpl impl("PrmDbImpl");
 
     impl.init(10, 0);
@@ -250,6 +242,7 @@ TEST(ParameterDbTest, PrmDbFileLoadNominal) {
 }
 
 TEST(ParameterDbTest, PrmDbFileLoadWithErrors) {
+    REQUIREMENT("PRMDB-001");
     Svc::PrmDbImpl impl("PrmDbImpl");
 
     impl.init(10, 0);
@@ -267,6 +260,7 @@ TEST(ParameterDbTest, PrmDbFileLoadWithErrors) {
 }
 
 TEST(ParameterDbTest, PrmFileLoadIllegalActions) {
+    REQUIREMENT("PRMDB-001");
     Svc::PrmDbImpl impl("PrmDbImpl");
 
     impl.init(10, 0);
@@ -284,6 +278,7 @@ TEST(ParameterDbTest, PrmFileLoadIllegalActions) {
 }
 
 TEST(ParameterDbTest, PrmFileLoadEmptyFileName) {
+    REQUIREMENT("PRMDB-005");
     Svc::PrmDbImpl impl("PrmDbImpl");
 
     impl.init(10, 0);
@@ -301,6 +296,7 @@ TEST(ParameterDbTest, PrmFileLoadEmptyFileName) {
 }
 
 TEST(ParameterDbTest, PrmFileLoadSandboxViolation) {
+    REQUIREMENT("PRMDB-001");
     Svc::PrmDbImpl impl("PrmDbImpl");
 
     impl.init(10, 0);
@@ -317,6 +313,7 @@ TEST(ParameterDbTest, PrmFileLoadSandboxViolation) {
 }
 
 TEST(ParameterDbTest, PrmShorterSaveDoesNotCorrupt) {
+    REQUIREMENT("PRMDB-004");
     Svc::PrmDbImpl impl("PrmDbImpl");
 
     impl.init(10, 0);
@@ -331,6 +328,66 @@ TEST(ParameterDbTest, PrmShorterSaveDoesNotCorrupt) {
     connectPorts(impl, tester);
 
     tester.runShorterSaveDoesNotCorrupt();
+}
+
+TEST(ParameterDbTest, PrmFileLoadTooManyRecords) {
+    REQUIREMENT("PRMDB-001");
+    Svc::PrmDbImpl impl("PrmDbImpl");
+
+    impl.init(10, 0);
+    impl.configure("/prm/TestFile.prm");
+    impl.configureSandbox("/prm");
+
+    Svc::PrmDbTester tester(impl);
+
+    tester.init();
+
+    // connect ports
+    connectPorts(impl, tester);
+
+    tester.runPrmFileLoadTooManyRecords();
+}
+
+TEST(ParameterDbTest, PrmIdNotFoundThrottleClear) {
+    REQUIREMENT("PRMDB-002");
+    Svc::PrmDbImpl impl("PrmDbImpl");
+
+    impl.init(10, 0);
+    impl.configure("/prm/TestFile.prm");
+    impl.configureSandbox("/prm");
+
+    Svc::PrmDbTester tester(impl);
+
+    tester.init();
+
+    // connect ports
+    connectPorts(impl, tester);
+
+    tester.runPrmIdNotFoundThrottleClear();
+}
+
+TEST(ParameterDbRules, Random) {
+    COMMENT("Random dispatch of the Prm rules against a shadow model of the databases and of the file");
+    REQUIREMENT("PRMDB-001");
+    REQUIREMENT("PRMDB-002");
+    REQUIREMENT("PRMDB-003");
+    REQUIREMENT("PRMDB-004");
+    REQUIREMENT("PRMDB-005");
+    STest::Random::seed();
+    Svc::PrmDbImpl impl("PrmDbImpl");
+
+    impl.init(10, 0);
+    impl.configure("/prm/TestFile.prm");
+    impl.configureSandbox("/prm");
+
+    Svc::PrmDbTester tester(impl);
+
+    tester.init();
+
+    // connect ports
+    connectPorts(impl, tester);
+
+    tester.runRandomRules(20000);
 }
 
 int main(int argc, char** argv) {

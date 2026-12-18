@@ -22,6 +22,7 @@ register_fprime_module(
   REQUIRES_IMPLEMENTATIONS
     Fw_StringFormat
     Fw_StringScan
+    Fw_AssertHook
 )
 
 register_fprime_implementation(
@@ -44,6 +45,26 @@ register_fprime_implementation(
     "${CMAKE_CURRENT_LIST_DIR}/sscanf_scan.cpp"
 )
 
+register_fprime_implementation(
+    Fw_AssertHook_fputs
+  IMPLEMENTS
+    Fw_AssertHook
+  DEPENDS
+    Fw_Types
+  SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/fputs_assert_hook.cpp"
+)
+
+register_fprime_implementation(
+    Fw_AssertHook_Stub
+  IMPLEMENTS
+    Fw_AssertHook
+  DEPENDS
+    Fw_Types
+  SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/stub_assert_hook.cpp"
+)
+
 
 ### UTs ###
 register_fprime_ut(
@@ -53,8 +74,12 @@ register_fprime_ut(
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/AssertTypesTest.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/TypesTest.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CAssertTest.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/PolyTypeRulesTest.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/SerialBufferRulesTest.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/StringToNumberRulesTest.cpp"
   DEPENDS
     Os
+    STest
 )
 if (TARGET Fw_Types_ut_exe)
     target_compile_options(Fw_Types_ut_exe PRIVATE -Wno-conversion)
@@ -80,6 +105,26 @@ if (FPRIME_PLATFORM STREQUAL "Linux")
         Fw_Types
     )
 endif()
+register_fprime_ut(
+    Fw_AssertHook_fputs_ut_exe
+  SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/FputsAssertHookTest.cpp"
+  DEPENDS
+    Fw_Types
+  CHOOSES_IMPLEMENTATIONS
+    Fw_AssertHook_fputs
+)
+
+register_fprime_ut(
+    Fw_AssertHook_Stub_ut_exe
+  SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/StubAssertHookTest.cpp"
+  DEPENDS
+    Fw_Types
+  CHOOSES_IMPLEMENTATIONS
+    Fw_AssertHook_Stub
+)
+
 register_fprime_ut(
     Fw_StringScan_sscanf_ut_exe
   SOURCES

@@ -97,7 +97,7 @@ class AMPCSSequence : public CmdSequencerComponentImpl::Sequence {
   private:
     //! Read a CRC file
     //! \return Success or failure
-    bool readCRCFile(Fw::CmdStringArg& crcFileName  //!< The CRC file name
+    bool readCRCFile(const Fw::ConstStringBase& crcFileName  //!< The CRC file name
     );
 
     //! Read the CRC out of an open CRC file
@@ -167,7 +167,7 @@ class AMPCSSequence : public CmdSequencerComponentImpl::Sequence {
 
   private:
     //! The sequence header
-    SequenceHeader::t m_sequenceHeader;
+    SequenceHeader::t m_sequenceHeader = {};
 
     //! The CRC values
     CmdSequencerComponentImpl::FPrimeSequence::CRC m_crc;

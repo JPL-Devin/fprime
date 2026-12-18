@@ -31,6 +31,7 @@
 // ======================================================================
 
 #include <string.h>
+#include <limits>
 #include <new>
 
 #include <Fw/FPrimeBasicTypes.hpp>
@@ -44,6 +45,39 @@ namespace Svc {
 namespace Ccsds {
 namespace Cfdp {
 
+namespace {
+
+// Chunks per transaction, one entry per channel, from CfdpCfg.hpp
+constexpr U32 RX_CHUNKS_PER_TRANSACTION[] = CFDP_CHANNEL_NUM_RX_CHUNKS_PER_TRANSACTION;
+constexpr U32 TX_CHUNKS_PER_TRANSACTION[] = CFDP_CHANNEL_NUM_TX_CHUNKS_PER_TRANSACTION;
+
+//! Smallest RX list that can request every gap: a NAK PDU built from a full list requests
+//! at most (entries - 1) gaps after the first tracked chunk (see Transaction::rSubstateSendNak)
+constexpr U32 MIN_RX_CHUNKS_PER_TRANSACTION = 2;
+constexpr U32 MIN_TX_CHUNKS_PER_TRANSACTION = 1;
+
+//! True if every entry can size a chunk list (minCount to the ChunkIdx maximum)
+template <FwSizeType N>
+constexpr bool chunkCountsValid(const U32 (&counts)[N], U32 minCount) {
+    for (FwSizeType i = 0; i < N; i++) {
+        if ((counts[i] < minCount) || (counts[i] > std::numeric_limits<ChunkIdx>::max())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(FW_NUM_ARRAY_ELEMENTS(RX_CHUNKS_PER_TRANSACTION) >= static_cast<FwSizeType>(NumChannels),
+              "CFDP_CHANNEL_NUM_RX_CHUNKS_PER_TRANSACTION needs an entry for each of NumChannels channels");
+static_assert(FW_NUM_ARRAY_ELEMENTS(TX_CHUNKS_PER_TRANSACTION) >= static_cast<FwSizeType>(NumChannels),
+              "CFDP_CHANNEL_NUM_TX_CHUNKS_PER_TRANSACTION needs an entry for each of NumChannels channels");
+static_assert(chunkCountsValid(RX_CHUNKS_PER_TRANSACTION, MIN_RX_CHUNKS_PER_TRANSACTION),
+              "Each CFDP_CHANNEL_NUM_RX_CHUNKS_PER_TRANSACTION entry must be 2 to the ChunkIdx maximum");
+static_assert(chunkCountsValid(TX_CHUNKS_PER_TRANSACTION, MIN_TX_CHUNKS_PER_TRANSACTION),
+              "Each CFDP_CHANNEL_NUM_TX_CHUNKS_PER_TRANSACTION entry must be 1 to the ChunkIdx maximum");
+
+}  // namespace
+
 // ----------------------------------------------------------------------
 // Construction
 // ----------------------------------------------------------------------
@@ -55,6 +89,7 @@ Channel::Channel(Engine* engine,
                  FwEnumStoreType memId)
     : m_engine(engine),
       m_numCmdTx(0),
+      m_numRx(0),
       m_currentTxn(nullptr),
       m_cfdpManager(cfdpManager),
       m_tickType(0),
@@ -107,10 +142,8 @@ Channel::Channel(Engine* engine,
     U32 total_chunks_needed;
 
     // Initialize chunk configuration for this channel
-    const U32 rxChunksPerChannel[] = CFDP_CHANNEL_NUM_RX_CHUNKS_PER_TRANSACTION;
-    const U32 txChunksPerChannel[] = CFDP_CHANNEL_NUM_TX_CHUNKS_PER_TRANSACTION;
-    m_dirMaxChunks[static_cast<U32>(Direction::DIRECTION_RX)] = rxChunksPerChannel[m_channelId];
-    m_dirMaxChunks[static_cast<U32>(Direction::DIRECTION_TX)] = txChunksPerChannel[m_channelId];
+    m_dirMaxChunks[static_cast<U32>(Direction::DIRECTION_RX)] = RX_CHUNKS_PER_TRANSACTION[m_channelId];
+    m_dirMaxChunks[static_cast<U32>(Direction::DIRECTION_TX)] = TX_CHUNKS_PER_TRANSACTION[m_channelId];
 
     // Calculate total chunks needed for this channel
     total_chunks_needed = 0;
@@ -632,6 +665,12 @@ void Channel::recycleTransaction(Transaction* txn) {
 
     // this should always be
     if (txn->m_history != nullptr) {
+        if (txn->m_history->dir == Direction::DIRECTION_RX) {
+            // Every RX transaction is allocated through Engine::startRxTransaction(), which
+            // counts it; this is the single release point.
+            this->decrementRxCounter();
+        }
+
         if (txn->m_chunks != nullptr) {
             chunklist_head = this->getChunkListHead(static_cast<U8>(txn->m_history->dir));
             if (chunklist_head != nullptr) {
@@ -692,6 +731,11 @@ void Channel::insertSortPrio(Transaction* txn, QueueId::T queue) {
 void Channel::decrementCmdTxCounter() {
     FW_ASSERT(m_numCmdTx);  // sanity check
     --m_numCmdTx;
+}
+
+void Channel::decrementRxCounter() {
+    FW_ASSERT(m_numRx);  // sanity check
+    --m_numRx;
 }
 
 void Channel::clearCurrentIfMatch(Transaction* txn) {
@@ -772,6 +816,27 @@ void Channel::processPlaybackDirectory(Playback* pb) {
 
             pb->pending_file = path;
         } else {
+            // Skip entries whose combined "<dir>/<entry>" source or destination path
+            // would not fit the MaxFilePathSize limit enforced by the metadata PDU.
+            // Checked before a transaction is acquired so no slot is consumed for it.
+            const FwSizeType maxPathLen = static_cast<FwSizeType>(MaxFilePathSize);
+            const FwSizeType srcPathLen = pb->fnames.src_filename.length() + 1 + pb->pending_file.length();
+            const FwSizeType dstPathLen = pb->fnames.dst_filename.length() + 1 + pb->pending_file.length();
+            const bool srcTooLong = (srcPathLen > maxPathLen);
+            const bool dstTooLong = (dstPathLen > maxPathLen);
+            if (srcTooLong) {
+                this->m_cfdpManager->log_WARNING_LO_PlaybackSourcePathTooLong(
+                    srcPathLen, maxPathLen, pb->fnames.src_filename, pb->pending_file);
+            }
+            if (dstTooLong) {
+                this->m_cfdpManager->log_WARNING_LO_PlaybackDestinationPathTooLong(
+                    dstPathLen, maxPathLen, pb->fnames.dst_filename, pb->pending_file);
+            }
+            if (srcTooLong || dstTooLong) {
+                pb->pending_file = "";  // continue reading dir
+                continue;
+            }
+
             txn = this->findUnusedTransaction(Direction::DIRECTION_TX);
             if (txn == nullptr) {
                 // while not expected this can certainly happen, because
@@ -829,11 +894,38 @@ CListTraverseStatus Channel::cycleTxFirstActive(CListNode* node, void* context) 
     } else {
         FW_ASSERT(txn->m_flags.com.q_index == QueueId::TXA);  // huh?
 
+        // Only S1 and S2 transactions have a dispatchTx handler. Anything else on TXA
+        // (e.g. a finished transaction in HOLD) can never satisfy the loop exit conditions
+        // below, so park it on TXW where the tick processor's inactivity timer recycles it,
+        // and let cycleTx pull the next pending transaction instead.
+        if (txn->m_state != TxnState::TXN_STATE_S1 && txn->m_state != TxnState::TXN_STATE_S2) {
+            this->dequeueTransaction(txn);
+            this->insertSortPrio(txn, QueueId::TXW);
+            m_engine->armInactTimer(txn);
+            return ret;  // ran_one stays clear so cycleTx moves on to the next PEND entry
+        }
+
         // if no more messages, then chan->m_currentTxn will be set.
         // If the transaction sent the last filedata PDU and EOF, it will move itself
         // off the active queue. Run until either of these occur.
         while (!this->m_currentTxn && txn->m_flags.com.q_index == QueueId::TXA) {
+            const U32 prevOutgoing = this->m_outgoingCounter;
+            const TxnState prevState = txn->m_state;
+            const TxSubState prevSubState = txn->m_state_data.send.sub_state;
+
             m_engine->dispatchTx(txn);
+
+            // Every productive dispatch either sends a PDU, changes the transaction's state or
+            // sub-state, or satisfies an exit condition above. A dispatch that does none of these
+            // will do the same on every later iteration, so this loop would never exit. Fail the
+            // transaction instead: finishTransaction moves it to TXW, where the tick processor's
+            // inactivity timer recycles it and reports the failure.
+            if (!this->m_currentTxn && txn->m_flags.com.q_index == QueueId::TXA &&
+                this->m_outgoingCounter == prevOutgoing && txn->m_state == prevState &&
+                txn->m_state_data.send.sub_state == prevSubState) {
+                m_engine->setTxnStatus(txn, TxnStatus::TXN_STATUS_PROTOCOL_ERROR);
+                m_engine->finishTransaction(txn, true);
+            }
         }
 
         args->ran_one = 1;

@@ -52,8 +52,14 @@ module Svc {
     @ FATAL event announce port
     output port FatalAnnounce: Svc.FatalEvent
 
+    @ FATAL event announce port with event arguments; used instead of FatalAnnounce when connected
+    output port FatalAnnounceWithArgs: Svc.FatalEventWithArgs
+
     @ Rate group input port for telemetry
-    async input port run: Svc.Sched drop
+    sync input port run: Svc.Sched
+
+    @ Internal port that performs the run work on the component thread
+    internal port runInternal hook
 
     @ Ping input port
     async input port pingIn: Svc.Ping drop
