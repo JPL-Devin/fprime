@@ -106,6 +106,37 @@ void UslpDeframerTester::testShortFrame() {
     ASSERT_EVENTS_InvalidPacket_SIZE(1);
 }
 
+void UslpDeframerTester::testEmptyDataZone() {
+    // For every VCF Count Length, a frame with an empty data zone is rejected and a 1-octet data zone is accepted
+    const U8 payload[1] = {0xA5};
+    this->component.configure(0, 0x0044, 0, false);
+    for (U8 vcfCountLength = 0; vcfCountLength <= 7; vcfCountLength++) {
+        FrameParams params;
+        params.vcfCountLength = vcfCountLength;
+
+        this->clearHistory();
+        Fw::Buffer emptyFrame = this->assembleFrameBuffer(payload, 0, params);
+        this->assertReject(emptyFrame, Svc::Ccsds::FrameError::USLP_INVALID_LENGTH);
+
+        this->clearHistory();
+        Fw::Buffer minimalFrame = this->assembleFrameBuffer(payload, sizeof(payload), params);
+        ComCfg::FrameContext nullContext;
+        this->invoke_to_dataIn(0, minimalFrame, nullContext);
+        ASSERT_from_dataOut_SIZE(1);
+        ASSERT_FROM_PORT_HISTORY_SIZE(1);
+        ASSERT_EVENTS_SIZE(0);
+        ASSERT_EQ(this->fromPortHistory_dataOut->at(0).data.getSize(), sizeof(payload));
+        ASSERT_EQ(this->fromPortHistory_dataOut->at(0).data.getData()[0], payload[0]);
+    }
+}
+
+void UslpDeframerTester::testConfigureInvalidArgs() {
+    // Largest valid 6-bit VCID and 4-bit MAP ID are accepted
+    this->component.configure(0x3F, 0x0044, 0xF, false);
+    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0x40, 0x0044, 0, false), "UslpDeframer.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0, 0x0044, 0x10, false), "UslpDeframer.cpp");
+}
+
 void UslpDeframerTester::testInvalidVersion() {
     FrameParams params;
     params.tfvn = 0x1;  // invalid TFVN (USLP is 0xC)
@@ -155,6 +186,8 @@ void UslpDeframerTester::testInvalidLength() {
     this->component.configure(params.vcid, params.scid, params.mapId, false);
     this->assertReject(buffer, Svc::Ccsds::FrameError::USLP_INVALID_LENGTH);
     ASSERT_EVENTS_InvalidFrameLength_SIZE(1);
+    // The length field is total octets minus 1, plus the delta of 1
+    ASSERT_EVENTS_InvalidFrameLength(0, static_cast<U16>(buffer.getSize()), buffer.getSize());
 }
 
 void UslpDeframerTester::testLengthWrap() {
@@ -265,6 +298,9 @@ void UslpDeframerTester::testInvalidCrc() {
     this->component.configure(params.vcid, params.scid, params.mapId, false);
     this->assertReject(buffer, Svc::Ccsds::FrameError::USLP_INVALID_CRC);
     ASSERT_EVENTS_InvalidCrc_SIZE(1);
+    const U16 computedCrc = Ccsds::Utils::CRC16::compute(
+        buffer.getData(), static_cast<U32>(buffer.getSize() - USLPTrailer::SERIALIZED_SIZE));
+    ASSERT_EVENTS_InvalidCrc(0, static_cast<U16>(computedCrc + 1), computedCrc);
 }
 
 void UslpDeframerTester::testInvalidTfdfRule() {

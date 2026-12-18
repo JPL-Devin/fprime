@@ -1,8 +1,8 @@
 # Svc::Ccsds::UslpFramer
 
-The `Svc::Ccsds::UslpFramer` is an implementation of the [FramerInterface](../../../Interfaces/docs/sdd.md) for the CCSDS [Unified Space Data Link Protocol (USLP)](https://ccsds.org/Pubs/732x1b3.pdf).
+The `Svc::Ccsds::UslpFramer` is an implementation of the [FramerInterface](../../../Interfaces/docs/sdd.md) for the CCSDS [Unified Space Data Link Protocol (USLP)](https://ccsds.org/Pubs/732x1b3e1.pdf).
 
-It receives payload data (such as a Space Packet) on input and produces a fixed-length USLP Transfer Frame on its output port as a result. Please refer to the CCSDS [USLP specification (CCSDS 732.1-B-3)](https://ccsds.org/Pubs/732x1b3.pdf) for details on the frame format and protocol.
+It receives payload data (such as a Space Packet) on input and produces a fixed-length USLP Transfer Frame on its output port as a result. Please refer to the CCSDS [USLP specification (CCSDS 732.1-B-3)](https://ccsds.org/Pubs/732x1b3e1.pdf) for details on the frame format and protocol.
 
 The `Svc::Ccsds::UslpFramer` is designed to work in the common F Prime telemetry stack, receiving data from an upstream [`Svc::ComQueue`](../../../ComQueue/docs/sdd.md) and passing frames to a [Communications Adapter](../../../Interfaces/docs/sdd.md), such as a Radio manager component or [`Svc::ComStub`](../../../ComStub/docs/sdd.md), for transmission on the wire. It is commonly coupled with the [`Svc::Ccsds::SpacePacketFramer`](../../SpacePacketFramer/docs/sdd.md) to wrap CCSDS Space Packets into USLP frames.
 
@@ -11,11 +11,15 @@ The `Svc::Ccsds::UslpFramer` is designed to work in the common F Prime telemetry
 This implementation supports a deliberately constrained subset of the USLP standard, appropriate for the F Prime downlink stack:
 
 - **Non-truncated frames only** (End of Frame Primary Header flag always 0, per 4.1.2.6).
-- **No Operational Control Field** (OCF flag always 0, per 4.1.2.11.2).
+- **No Operational Control Field** (OCF flag always 0, per 4.1.2.10).
 - **No Insert Zone** (fixed frames without an Insert Service).
 - **No segmentation and no packet spanning**: each frame carries exactly one complete payload unit aligned to the start of the TFDZ (First Header Pointer always 0). TFDZ construction rule 000 (fixed-length TFDZ, per table 4-3) is used with UPID 0b00000 (Space/Encapsulation Packets).
 - **Expedited service only** (Bypass/Sequence Control flag = 1, per 4.1.2.8): no COP/FARM sequence control.
 - **No OID (Only Idle Data) frame generation**: framing is on-demand — a frame is only produced when payload data arrives on `dataIn`, so there is never a need to generate a standalone idle frame.
+
+The Virtual Channel ID comes from `configure()`: the `vcId` and `firstHeaderPointer` fields of the input `ComCfg::FrameContext` are not used. An upstream aggregator (e.g. `Svc::ComAggregator`) must therefore have packet spanning disabled, and its aggregate size must not exceed `ComCfg::UslpFrameFixedSize - 16`. A larger payload trips an assertion.
+
+The downlink profile produced here (fixed-length frames, construction rule 000) is not the uplink profile accepted by [`Svc::Ccsds::UslpDeframer`](../../UslpDeframer/docs/sdd.md) (variable-length frames, construction rule 111): the two components are the two directions of a space-ground link and do not interoperate with each other.
 
 ## Frame Layout
 
@@ -54,9 +58,9 @@ For each frame generated, the `Svc::Ccsds::UslpFramer` will populate the USLP Tr
 
 | Field | Value | Notes |
 |---|---|---|
-| Transfer Frame Version Number | 0b1100 | As per protocol 4.1.2.2 |
+| Transfer Frame Version Number | 0b1100 | As per protocol 4.1.2.2.2 |
 | Spacecraft ID | `ComCfg::SpacecraftId` by default, or set via `configure()` | 16 bits (4.1.2.2.3) |
-| Source-or-Destination Identifier | 0 (source) | Downlink frames originate at the spacecraft (4.1.2.3.4) |
+| Source-or-Destination Identifier | 0 (source) | Downlink frames originate at the spacecraft (4.1.2.3) |
 | Virtual Channel ID | Set via `configure()` | 6 bits (4.1.2.4) |
 | MAP ID | Set via `configure()` | 4 bits (4.1.2.5) |
 | End of Frame Primary Header Flag | 0 | Non-truncated frames only (4.1.2.6) |
@@ -64,8 +68,8 @@ For each frame generated, the `Svc::Ccsds::UslpFramer` will populate the USLP Tr
 | Bypass/Sequence Control Flag | 1 (Expedited) | No COP sequence control (4.1.2.8) |
 | Protocol Control Command Flag | 0 | User data (4.1.2.9) |
 | Spares | 00 | (4.1.2.10) |
-| OCF Flag | 0 | Unsupported (4.1.2.11.2) |
-| VCF Count Length | 4 | 4-octet VCF Count field (4.1.2.11.4) |
+| OCF Flag | 0 | Unsupported (4.1.2.10) |
+| VCF Count Length | 4 | 4-octet VCF Count field (4.1.2.11) |
 | VCF Count | Incremented for each frame | Managed internally. One UslpFramer instance keeps count for a single Virtual Channel. |
 
 ## Port Descriptions

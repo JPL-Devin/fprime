@@ -18,14 +18,14 @@ module Ccsds {
         AOS_INVALID_EPP = 11      @< CCSDS 133.1-B-3: Encapsulation Packet Protocol error
         AOS_VC_FRAME_COUNT_GAP = 12 @< CCSDS 732.0-B-5: AOS VC frame count discontinuity detected
         SDLS_DECRYPTION_FAILURE = 13 @< SDLS decryption failed
-        USLP_INVALID_SCID = 14    @< CCSDS 732.1-B-3: Spacecraft ID mismatch (4.1.2.3)
+        USLP_INVALID_SCID = 14    @< CCSDS 732.1-B-3: Spacecraft ID mismatch (4.1.2.2.3)
         USLP_INVALID_LENGTH = 15  @< CCSDS 732.1-B-3: Frame Length field inconsistent with received frame (4.1.2.7)
         USLP_INVALID_VCID = 16    @< CCSDS 732.1-B-3: Virtual Channel ID mismatch (4.1.2.4)
         USLP_INVALID_MAP = 17     @< CCSDS 732.1-B-3: MAP ID mismatch (4.1.2.5)
         USLP_INVALID_CRC = 18     @< CCSDS 732.1-B-3: Frame Error Control Field CRC mismatch (4.1.6)
-        USLP_INVALID_VERSION = 19 @< CCSDS 732.1-B-3: Transfer Frame Version Number mismatch (4.1.2.2)
+        USLP_INVALID_VERSION = 19 @< CCSDS 732.1-B-3: Transfer Frame Version Number mismatch (4.1.2.2.2)
         USLP_INVALID_TFDF = 20    @< CCSDS 732.1-B-3: Unsupported TFDF Header construction rule or pointer (4.1.4.2)
-        USLP_INVALID_HEADER = 21  @< CCSDS 732.1-B-3: Unsupported primary header field (EOFPH/OCF/protocol-command/spares) (4.1.2)
+        USLP_INVALID_HEADER = 21  @< CCSDS 732.1-B-3: Unsupported primary header field (EOFPH/source-or-destination/OCF/protocol-command/spares) (4.1.2)
     }
 
     @ Status of an SDLS (Space Data Link Security) encryption/decryption request

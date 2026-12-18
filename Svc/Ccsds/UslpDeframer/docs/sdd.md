@@ -1,6 +1,6 @@
 # Svc::Ccsds::UslpDeframer
 
-The `Svc::Ccsds::UslpDeframer` is an implementation of the [DeframerInterface](../../../Interfaces/docs/sdd.md) for deframing uplink data that follows the [CCSDS 732.1-B-3 Unified Space Data Link Protocol (USLP)](https://ccsds.org/wp-content/uploads/gravity_forms/5-448e85c647331d9cbaf66c096458bdd5/2025/01//732x1b3e1.pdf) standard.
+The `Svc::Ccsds::UslpDeframer` is an implementation of the [DeframerInterface](../../../Interfaces/docs/sdd.md) for deframing uplink data that follows the [CCSDS 732.1-B-3 Unified Space Data Link Protocol (USLP)](https://ccsds.org/Pubs/732x1b3e1.pdf) standard.
 
 ## Scope
 
@@ -47,15 +47,15 @@ component never asserts on frame content.
 | 1 | Buffer larger than primary header + TFDF header + FECF (zero-payload frames rejected) | `USLP_INVALID_LENGTH` | 4.1.2 |
 | 2 | Transfer Frame Version Number equals `0b1100` | `USLP_INVALID_VERSION` | 4.1.2.2.2 |
 | 3 | End of Frame Primary Header flag is 0 (non-truncated) | `USLP_INVALID_HEADER` | 4.1.2.6 |
-| 4 | Spacecraft ID matches configuration | `USLP_INVALID_SCID` | 4.1.2.3.2 |
-| 5 | Source-or-Destination Identifier is 1 (spacecraft is destination on uplink) | `USLP_INVALID_HEADER` | 4.1.2.3.3 |
+| 4 | Spacecraft ID matches configuration | `USLP_INVALID_SCID` | 4.1.2.2.3 |
+| 5 | Source-or-Destination Identifier is 1 (spacecraft is destination on uplink) | `USLP_INVALID_HEADER` | 4.1.2.3 |
 | 6 | Frame Length field + 1 equals received buffer size | `USLP_INVALID_LENGTH` | 4.1.2.7 |
 | 7 | Virtual Channel ID matches configuration (unless `acceptAllVcid`) | `USLP_INVALID_VCID` | 4.1.2.4 |
 | 8 | MAP ID matches configuration | `USLP_INVALID_MAP` | 4.1.2.5 |
-| 9 | Protocol Control Command flag is 0 | `USLP_INVALID_HEADER` | 4.1.2.8.3 |
-| 10 | Reserved spare bits are 0 | `USLP_INVALID_HEADER` | 4.1.2.8.4 |
-| 11 | OCF flag is 0 (OCF unsupported in v1) | `USLP_INVALID_HEADER` | 4.1.2.8.5 |
-| 12 | Frame long enough for header + VCF count + TFDF header + FECF | `USLP_INVALID_LENGTH` | 4.1.2.7 |
+| 9 | Protocol Control Command flag is 0 | `USLP_INVALID_HEADER` | 4.1.2.8.2 |
+| 10 | Reserved spare bits are 0 | `USLP_INVALID_HEADER` | 4.1.2.9 |
+| 11 | OCF flag is 0 (OCF unsupported in v1) | `USLP_INVALID_HEADER` | 4.1.2.10 |
+| 12 | Frame long enough for header + VCF count + TFDF header + a non-empty data zone + FECF | `USLP_INVALID_LENGTH` | 4.1.2.7 |
 | 13 | FECF CRC16 over frame minus trailer matches transmitted FECF | `USLP_INVALID_CRC` | 4.1.6 |
 | 14 | TFDF construction rule is `0b111` (no segmentation) | `USLP_INVALID_TFDF` | 4.1.4.2.2 |
 
@@ -69,7 +69,7 @@ and the buffer is emitted on `dataOut`.
 
 | Kind | Name | Type | Description |
 |---|---|---|---|
-| `sync input` | dataIn | `Svc.ComDataWithContext` | Receives frames to deframe |
+| `guarded input` | dataIn | `Svc.ComDataWithContext` | Receives frames to deframe |
 | `output` | dataOut | `Svc.ComDataWithContext` | Emits the deframed TFDZ payload |
 | `sync input` | dataReturnIn | `Svc.ComDataWithContext` | Receives back ownership of buffers sent on dataOut |
 | `output` | dataReturnOut | `Svc.ComDataWithContext` | Returns ownership of buffers received on dataIn |

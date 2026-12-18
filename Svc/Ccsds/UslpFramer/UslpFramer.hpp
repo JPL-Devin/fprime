@@ -20,7 +20,7 @@ namespace Ccsds {
 class UslpFramer final : public UslpFramerComponentBase {
     friend class UslpFramerTester;
 
-    //! Length in octets of the Virtual Channel Frame Count field (4.1.2.11.4)
+    //! Length in octets of the Virtual Channel Frame Count field (4.1.2.11, 4.1.2.12)
     static constexpr FwSizeType VCF_COUNT_LENGTH = sizeof(U32);
     //! Length in octets of the First Header Pointer field of the TFDF header (4.1.4.2.4)
     static constexpr FwSizeType FHP_LENGTH = sizeof(U16);
@@ -119,7 +119,7 @@ class UslpFramer final : public UslpFramerComponentBase {
   private:
     // Because the USLP protocol uses fixed width frames, and only one frame is in transit between ComQueue and
     // ComInterface at a time, we can use a member fixed-size buffer to hold the frame data
-    U8 m_frameBuffer[ComCfg::UslpFrameFixedSize];                      //!< Buffer to hold the frame data
+    U8 m_frameBuffer[ComCfg::UslpFrameFixedSize] = {};                 //!< Buffer to hold the frame data
     BufferOwnershipState m_bufferState = BufferOwnershipState::OWNED;  //!< whether m_frameBuffer is owned by UslpFramer
 
     U32 m_vcFrameCount;  //!< Virtual Channel Frame Count - 4 octets on the wire - wraps around at 2^32 - 1

@@ -26,6 +26,16 @@ TEST(UslpDeframer, testShortFrame) {
     tester.testShortFrame();
 }
 
+TEST(UslpDeframer, testEmptyDataZone) {
+    Svc::Ccsds::UslpDeframerTester tester;
+    tester.testEmptyDataZone();
+}
+
+TEST(UslpDeframer, testConfigureInvalidArgs) {
+    Svc::Ccsds::UslpDeframerTester tester;
+    tester.testConfigureInvalidArgs();
+}
+
 TEST(UslpDeframer, testInvalidVersion) {
     Svc::Ccsds::UslpDeframerTester tester;
     tester.testInvalidVersion();

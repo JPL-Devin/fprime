@@ -25,9 +25,11 @@ UslpFramer ::~UslpFramer() {}
 
 void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
     // Virtual Channel ID is 6 bits (per CCSDS 732.1-B-3 Section 4.1.2.4)
-    FW_ASSERT((vcId & ~0x3F) == 0, static_cast<FwAssertArgType>(vcId));
+    FW_ASSERT(vcId <= (USLPHeaderSubfields::virtualChannelIdMask >> USLPHeaderSubfields::virtualChannelIdOffset),
+              static_cast<FwAssertArgType>(vcId));
     // MAP ID is 4 bits (per CCSDS 732.1-B-3 Section 4.1.2.5)
-    FW_ASSERT((mapId & ~0x0F) == 0, static_cast<FwAssertArgType>(mapId));
+    FW_ASSERT(mapId <= (USLPHeaderSubfields::mapIdMask >> USLPHeaderSubfields::mapIdOffset),
+              static_cast<FwAssertArgType>(mapId));
     this->m_vcId = vcId;
     this->m_spacecraftId = spacecraftId;
     this->m_mapId = mapId;
@@ -38,8 +40,8 @@ void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
 // ----------------------------------------------------------------------
 
 void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {
-    // Unreachable given the static_asserts on UslpPayloadCapacity (com, file, and
-    // aggregation buffer bounds) - programming error only
+    // Bare com and file buffers always fit (static_asserts on UslpPayloadCapacity). Anything larger,
+    // e.g. an oversized upstream aggregate, is an integration error
     FW_ASSERT(data.getSize() <= UslpPayloadCapacity, static_cast<FwAssertArgType>(data.getSize()));
     FW_ASSERT(this->m_bufferState == BufferOwnershipState::OWNED, static_cast<FwAssertArgType>(this->m_bufferState));
 
@@ -49,12 +51,12 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
     USLPHeader header;
 
     U32 tfvnScidVcidMap = 0;
-    // Transfer Frame Version Number: 0b1100 on the wire (Standard 4.1.2.2)
+    // Transfer Frame Version Number: 0b1100 on the wire (Standard 4.1.2.2.2)
     tfvnScidVcidMap |= static_cast<U32>(USLPHeaderSubfields::frameVersionValue)
                        << USLPHeaderSubfields::frameVersionOffset;
     // Spacecraft ID (Standard 4.1.2.2.3)
     tfvnScidVcidMap |= static_cast<U32>(this->m_spacecraftId) << USLPHeaderSubfields::spacecraftIdOffset;
-    // Source-or-destination identifier: 0 = source (Standard 4.1.2.3.4)
+    // Source-or-destination identifier: 0 = source (Standard 4.1.2.3)
     tfvnScidVcidMap |= 0x0 << USLPHeaderSubfields::sourceOrDestOffset;
     // Virtual Channel ID (Standard 4.1.2.4)
     tfvnScidVcidMap |= static_cast<U32>(this->m_vcId) << USLPHeaderSubfields::virtualChannelIdOffset;

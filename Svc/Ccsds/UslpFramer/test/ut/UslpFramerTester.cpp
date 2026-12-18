@@ -211,9 +211,11 @@ void UslpFramerTester ::frameAndVerify(FwSizeType payloadSize, U8 vcId, U8 mapId
         this->m_payload[i] = static_cast<U8>(i & 0xFF);
     }
     Fw::Buffer buffer(this->m_payload, payloadSize);
-    ComCfg::FrameContext defaultContext;
+    ComCfg::FrameContext context;
+    context.set_apid(ComCfg::Apid::FW_PACKET_TELEM);
+    context.set_sequenceCount(static_cast<U16>(this->m_framesSent + 1));
 
-    this->invoke_to_dataIn(0, buffer, defaultContext);
+    this->invoke_to_dataIn(0, buffer, context);
 
     const U32 frameIndex = this->m_framesSent;
     this->m_framesSent++;
@@ -222,6 +224,10 @@ void UslpFramerTester ::frameAndVerify(FwSizeType payloadSize, U8 vcId, U8 mapId
     ASSERT_from_dataOut_SIZE(frameIndex + 1);
     ASSERT_from_dataReturnOut_SIZE(frameIndex + 1);
     ASSERT_EQ(this->fromPortHistory_dataReturnOut->at(frameIndex).data.getData(), this->m_payload);
+    ASSERT_EQ(this->fromPortHistory_dataReturnOut->at(frameIndex).data.getSize(), payloadSize);
+    // The context is passed through unchanged on both ports
+    ASSERT_EQ(this->fromPortHistory_dataReturnOut->at(frameIndex).context, context);
+    ASSERT_EQ(this->fromPortHistory_dataOut->at(frameIndex).context, context);
 
     Fw::Buffer outBuffer = this->fromPortHistory_dataOut->at(frameIndex).data;
     ASSERT_EQ(outBuffer.getSize(), ComCfg::UslpFrameFixedSize);
@@ -241,7 +247,7 @@ void UslpFramerTester ::frameAndVerify(FwSizeType payloadSize, U8 vcId, U8 mapId
 
     // Return the frame buffer for the next iteration (buffer ownership round trip)
     ASSERT_EQ(this->component.m_bufferState, UslpFramer::BufferOwnershipState::NOT_OWNED);
-    this->invoke_to_dataReturnIn(0, outBuffer, defaultContext);
+    this->invoke_to_dataReturnIn(0, outBuffer, context);
     ASSERT_EQ(this->component.m_bufferState, UslpFramer::BufferOwnershipState::OWNED);
 }
 

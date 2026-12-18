@@ -65,6 +65,8 @@ class UslpDeframerTester final : public UslpDeframerGTestBase {
     void testNominalDeframing();
     void testNominalVcfCountLengths();
     void testShortFrame();
+    void testEmptyDataZone();
+    void testConfigureInvalidArgs();
     void testInvalidVersion();
     void testTruncatedFrame();
     void testInvalidScId();

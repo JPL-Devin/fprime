@@ -186,6 +186,36 @@ TEST_F(CcsdsUslpFrameDetectorTest, TestRejectsTooSmallExpectedFrameLength) {
     EXPECT_EQ(status, Svc::FrameDetector::Status::NO_FRAME_DETECTED);
 }
 
+TEST_F(CcsdsUslpFrameDetectorTest, TestMinimumSizedFrameDetected) {
+    // length field = USLP_FRAME_OVERHEAD - 1 -> expected_frame_length = USLP_FRAME_OVERHEAD (empty data zone).
+    // The detector only delimits frames: UslpDeframer is the one rejecting empty data zones
+    USLPHeader header(EXPECTED_ID_WORD, static_cast<U16>(USLP_FRAME_OVERHEAD - 1), 0);
+    U8 frame_header[USLPHeader::SERIALIZED_SIZE];
+    Fw::ExternalSerializeBuffer header_ser(frame_header, USLPHeader::SERIALIZED_SIZE);
+    header.serializeTo(header_ser);
+    this->circular_buffer.serialize(frame_header, USLPHeader::SERIALIZED_SIZE);
+    U8 tfdf_header[USLPTfdfHeader::SERIALIZED_SIZE] = {0xE0};
+    this->circular_buffer.serialize(tfdf_header, USLPTfdfHeader::SERIALIZED_SIZE);
+
+    Svc::Ccsds::Utils::CRC16 crc;
+    for (FwSizeType i = 0; i < USLP_FRAME_OVERHEAD - USLPTrailer::SERIALIZED_SIZE; ++i) {
+        U8 byte = 0;
+        this->circular_buffer.peek(byte, i);
+        crc.update(byte);
+    }
+    USLPTrailer trailer;
+    trailer.set_fecf(crc.finalize());
+    U8 frame_trailer[USLPTrailer::SERIALIZED_SIZE];
+    Fw::ExternalSerializeBuffer trailer_ser(frame_trailer, USLPTrailer::SERIALIZED_SIZE);
+    trailer.serializeTo(trailer_ser);
+    this->circular_buffer.serialize(frame_trailer, USLPTrailer::SERIALIZED_SIZE);
+
+    FwSizeType size_out = 0;
+    Svc::FrameDetector::Status status = this->detector.detect(this->circular_buffer, size_out);
+    EXPECT_EQ(status, Svc::FrameDetector::Status::FRAME_DETECTED);
+    EXPECT_EQ(size_out, USLP_FRAME_OVERHEAD);
+}
+
 TEST_F(CcsdsUslpFrameDetectorTest, TestRejectsLengthAboveCapacity) {
     // length field = 0xFFFF -> expected_frame_length = 0x10000 (must widen, not wrap to 0),
     // which is larger than the circular buffer capacity and can never be accumulated

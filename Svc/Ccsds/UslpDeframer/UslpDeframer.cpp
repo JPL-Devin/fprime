@@ -30,8 +30,10 @@ UslpDeframer ::~UslpDeframer() {}
 
 void UslpDeframer::configure(U8 vcId, U16 spacecraftId, U8 mapId, bool acceptAllVcid) {
     // Configuration values are trusted input - assert on bit-width violations
-    FW_ASSERT(vcId < (1 << 6), vcId);    // VCID is 6 bits
-    FW_ASSERT(mapId < (1 << 4), mapId);  // MAP ID is 4 bits
+    FW_ASSERT(vcId <= (USLPHeaderSubfields::virtualChannelIdMask >> USLPHeaderSubfields::virtualChannelIdOffset),
+              static_cast<FwAssertArgType>(vcId));
+    FW_ASSERT(mapId <= (USLPHeaderSubfields::mapIdMask >> USLPHeaderSubfields::mapIdOffset),
+              static_cast<FwAssertArgType>(mapId));
     this->m_vcId = vcId;
     this->m_spacecraftId = spacecraftId;
     this->m_mapId = mapId;
@@ -64,7 +66,7 @@ void UslpDeframer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const 
     const FwSizeType minFrameSize = static_cast<FwSizeType>(USLPHeader::SERIALIZED_SIZE) +
                                     USLPTfdfHeader::SERIALIZED_SIZE + USLPTrailer::SERIALIZED_SIZE;
     if (data.getSize() <= minFrameSize) {
-        // Incoming buffer is not long enough to contain a valid frame with a non-empty data zone
+        // Too short for any frame with a non-empty data zone (the VCF count is accounted for below)
         this->log_WARNING_LO_InvalidPacket();
         this->errorNotifyHelper(Ccsds::FrameError::USLP_INVALID_LENGTH);
         this->dataReturnOut_out(0, data, context);  // drop the frame
@@ -157,10 +159,10 @@ void UslpDeframer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const 
     }
     // The VCF Count is not checked (no sequence control): it is skipped using the length declared in the header
     const U8 vcfCountLength = static_cast<U8>(flags & USLPHeaderSubfields::vcfCountLengthMask);
-    // Guard against underflow: the frame must be able to hold header + VCF count + TFDF header + trailer
+    // The frame must hold header + VCF count + TFDF header + a non-empty data zone + trailer
     const FwSizeType headerAndTfdfSize =
         static_cast<FwSizeType>(USLPHeader::SERIALIZED_SIZE) + vcfCountLength + USLPTfdfHeader::SERIALIZED_SIZE;
-    if ((headerAndTfdfSize + USLPTrailer::SERIALIZED_SIZE) > totalLength) {
+    if ((headerAndTfdfSize + USLPTrailer::SERIALIZED_SIZE) >= totalLength) {
         this->log_WARNING_HI_InvalidFrameLength(header.get_frameLength(), static_cast<FwSizeType>(data.getSize()));
         this->errorNotifyHelper(Ccsds::FrameError::USLP_INVALID_LENGTH);
         this->dataReturnOut_out(0, data, context);  // drop the frame
