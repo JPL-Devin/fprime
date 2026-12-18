@@ -15,6 +15,12 @@
 namespace Svc {
 namespace FrameDetectors {
 
+void CcsdsUslpFrameDetector::configure(U16 spacecraftId) {
+    this->m_expectedHeaderToken = (static_cast<U32>(Ccsds::USLPHeaderSubfields::frameVersionValue)
+                                   << Ccsds::USLPHeaderSubfields::frameVersionOffset) |
+                                  (static_cast<U32>(spacecraftId) << Ccsds::USLPHeaderSubfields::spacecraftIdOffset);
+}
+
 FrameDetector::Status CcsdsUslpFrameDetector::detect(const Types::CircularBuffer& data, FwSizeType& size_out) const {
     // Minimum size of a valid frame: primary header + TFDF header + trailer (FECF)
     const FwSizeType minimum_frame_size = static_cast<FwSizeType>(Ccsds::USLPHeader::SERIALIZED_SIZE) +

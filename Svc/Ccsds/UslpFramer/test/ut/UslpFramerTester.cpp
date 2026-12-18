@@ -47,14 +47,22 @@ void UslpFramerTester ::testComStatusPassthrough() {
 void UslpFramerTester ::testNominalFraming() {
     const U8 vcId = 5;
     const U8 mapId = 3;
-    this->component.configure(vcId, mapId);
+    this->component.configure(vcId, ComCfg::SpacecraftId, mapId);
+    this->frameAndVerify(100, vcId, mapId, 0);
+}
+
+void UslpFramerTester ::testConfiguredSpacecraftId() {
+    const U8 vcId = 2;
+    const U8 mapId = 1;
+    this->m_spacecraftId = 0xBEEF;
+    this->component.configure(vcId, this->m_spacecraftId, mapId);
     this->frameAndVerify(100, vcId, mapId, 0);
 }
 
 void UslpFramerTester ::testVcfCountIncrementAndWrap() {
     const U8 vcId = 1;
     const U8 mapId = 0;
-    this->component.configure(vcId, mapId);
+    this->component.configure(vcId, ComCfg::SpacecraftId, mapId);
 
     // VCF count increments per frame
     this->frameAndVerify(50, vcId, mapId, 0);
@@ -70,7 +78,7 @@ void UslpFramerTester ::testVcfCountIncrementAndWrap() {
 void UslpFramerTester ::testIdleFillGaps() {
     const U8 vcId = 0;
     const U8 mapId = 0;
-    this->component.configure(vcId, mapId);
+    this->component.configure(vcId, ComCfg::SpacecraftId, mapId);
 
     U32 expectedVcfCount = 0;
     // Gap sizes to exercise: 0 (no fill), 1 (single-octet idle packet),
@@ -86,8 +94,8 @@ void UslpFramerTester ::testIdleFillGaps() {
 
 void UslpFramerTester ::testConfigureInvalidArgs() {
     // Virtual Channel ID is 6 bits and MAP ID is 4 bits
-    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0x40, 0), "UslpFramer.cpp");
-    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0, 0x10), "UslpFramer.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0x40, ComCfg::SpacecraftId, 0), "UslpFramer.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(this->component.configure(0, ComCfg::SpacecraftId, 0x10), "UslpFramer.cpp");
 }
 
 void UslpFramerTester ::testInputBufferTooLarge() {
@@ -134,7 +142,7 @@ void UslpFramerTester ::buildExpectedFrame(const U8* payload, FwSizeType payload
     // Primary header octets 0-3: 4b TFVN | 16b SCID | 1b source-or-dest | 6b VCID | 4b MAP ID | 1b EOFPH
     const U32 tfvnScidVcidMap =
         (static_cast<U32>(USLPHeaderSubfields::frameVersionValue) << USLPHeaderSubfields::frameVersionOffset) |
-        (static_cast<U32>(ComCfg::SpacecraftId) << USLPHeaderSubfields::spacecraftIdOffset) |
+        (static_cast<U32>(this->m_spacecraftId) << USLPHeaderSubfields::spacecraftIdOffset) |
         (static_cast<U32>(vcId) << USLPHeaderSubfields::virtualChannelIdOffset) |
         (static_cast<U32>(mapId) << USLPHeaderSubfields::mapIdOffset);
     frame[0] = static_cast<U8>(tfvnScidVcidMap >> 24);

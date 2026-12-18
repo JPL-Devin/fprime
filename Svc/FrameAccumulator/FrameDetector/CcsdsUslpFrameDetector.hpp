@@ -36,6 +36,14 @@ class CcsdsUslpFrameDetector : public FrameDetector {
     //! \return status of the detection to be paired with size_out
     Status detect(const Types::CircularBuffer& data, FwSizeType& size_out) const override;
 
+    //! \brief configure the spacecraft ID accepted by the detector
+    //!
+    //! By default, the detector accepts the spacecraft ID set in the config/ComCfg.fpp file. Projects that set the
+    //! spacecraft ID at runtime (e.g. with UslpDeframer::configure) must configure the detector with the same value.
+    //!
+    //! \param spacecraftId: the spacecraft ID to accept (16 bits)
+    void configure(U16 spacecraftId);
+
   protected:
     //! \brief mask selecting the constant fields of the first USLP header word (TFVN and Spacecraft ID)
     //! The VCID and MAP ID vary per frame and are therefore not part of the sync token
@@ -43,11 +51,10 @@ class CcsdsUslpFrameDetector : public FrameDetector {
         Ccsds::USLPHeaderSubfields::frameVersionMask | static_cast<U32>(Ccsds::USLPHeaderSubfields::spacecraftIdMask);
 
     //! \brief expected TFVN and spacecraft ID token for a valid USLP frame
-    const U32 m_expectedHeaderToken =
+    U32 m_expectedHeaderToken =
         (static_cast<U32>(Ccsds::USLPHeaderSubfields::frameVersionValue)
          << Ccsds::USLPHeaderSubfields::frameVersionOffset) |
         (static_cast<U32>(ComCfg::SpacecraftId) << Ccsds::USLPHeaderSubfields::spacecraftIdOffset);
-
 };  // class CcsdsUslpFrameDetector
 }  // namespace FrameDetectors
 }  // namespace Svc

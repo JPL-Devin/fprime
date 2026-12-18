@@ -55,7 +55,7 @@ For each frame generated, the `Svc::Ccsds::UslpFramer` will populate the USLP Tr
 | Field | Value | Notes |
 |---|---|---|
 | Transfer Frame Version Number | 0b1100 | As per protocol 4.1.2.2 |
-| Spacecraft ID | `ComCfg::SpacecraftId` | Set in the project configuration |
+| Spacecraft ID | `ComCfg::SpacecraftId` by default, or set via `configure()` | 16 bits (4.1.2.2.3) |
 | Source-or-Destination Identifier | 0 (source) | Downlink frames originate at the spacecraft (4.1.2.3.4) |
 | Virtual Channel ID | Set via `configure()` | 6 bits (4.1.2.4) |
 | MAP ID | Set via `configure()` | 4 bits (4.1.2.5) |

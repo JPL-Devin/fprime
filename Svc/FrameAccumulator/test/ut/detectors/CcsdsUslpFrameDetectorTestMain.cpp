@@ -196,6 +196,29 @@ TEST_F(CcsdsUslpFrameDetectorTest, TestRejectsLengthAboveCapacity) {
     EXPECT_EQ(status, Svc::FrameDetector::Status::NO_FRAME_DETECTED);
 }
 
+TEST_F(CcsdsUslpFrameDetectorTest, TestConfiguredSpacecraftId) {
+    const U16 other_sc_id = static_cast<U16>(ComCfg::SpacecraftId + 1);
+    const U32 other_id_word =
+        (static_cast<U32>(USLPHeaderSubfields::frameVersionValue) << USLPHeaderSubfields::frameVersionOffset) |
+        (static_cast<U32>(other_sc_id) << USLPHeaderSubfields::spacecraftIdOffset) |
+        (0x1 << USLPHeaderSubfields::sourceOrDestOffset);
+    this->detector.configure(other_sc_id);
+
+    Svc::FrameDetector::Status status;
+    FwSizeType size_out = 0;
+    // A frame with the configured spacecraft ID is detected
+    FwSizeType frame_size = generate_uslp_frame(this->circular_buffer, other_id_word);
+    status = this->detector.detect(this->circular_buffer, size_out);
+    EXPECT_EQ(status, Svc::FrameDetector::Status::FRAME_DETECTED);
+    EXPECT_EQ(size_out, frame_size);
+    this->circular_buffer.rotate(static_cast<U32>(size_out));
+
+    // A frame with the default spacecraft ID is no longer detected
+    (void)generate_uslp_frame(this->circular_buffer);
+    status = this->detector.detect(this->circular_buffer, size_out);
+    EXPECT_EQ(status, Svc::FrameDetector::Status::NO_FRAME_DETECTED);
+}
+
 int main(int argc, char** argv) {
     STest::Random::seed();
     ::testing::InitGoogleTest(&argc, argv);

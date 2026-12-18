@@ -66,9 +66,13 @@ class UslpFramer final : public UslpFramerComponentBase {
 
     //! Configure the UslpFramer
     //!
+    //! By default, the UslpFramer uses the spacecraft ID set in the config/ComCfg.fpp file, VCID 0 and MAP ID 0.
+    //! Must be called before the first frame is produced.
+    //!
     //! \param vcId Virtual Channel ID (6 bits, per CCSDS 732.1-B-3 4.1.2.4)
+    //! \param spacecraftId Spacecraft ID (16 bits, per CCSDS 732.1-B-3 4.1.2.2.3)
     //! \param mapId Multiplexer Access Point ID (4 bits, per CCSDS 732.1-B-3 4.1.2.5)
-    void configure(U8 vcId, U8 mapId);
+    void configure(U8 vcId, U16 spacecraftId, U8 mapId);
 
   private:
     // ----------------------------------------------------------------------
@@ -119,8 +123,9 @@ class UslpFramer final : public UslpFramerComponentBase {
     BufferOwnershipState m_bufferState = BufferOwnershipState::OWNED;  //!< whether m_frameBuffer is owned by UslpFramer
 
     U32 m_vcFrameCount;  //!< Virtual Channel Frame Count - 4 octets on the wire - wraps around at 2^32 - 1
-    U8 m_vcId;           //!< Virtual Channel ID - 6 bits
-    U8 m_mapId;          //!< Multiplexer Access Point ID - 4 bits
+    U16 m_spacecraftId = ComCfg::SpacecraftId;  //!< Spacecraft ID written in the primary header - 16 bits
+    U8 m_vcId;                                  //!< Virtual Channel ID - 6 bits
+    U8 m_mapId;                                 //!< Multiplexer Access Point ID - 4 bits
 };
 
 }  // namespace Ccsds

@@ -23,12 +23,13 @@ UslpFramer ::UslpFramer(const char* const compName)
 
 UslpFramer ::~UslpFramer() {}
 
-void UslpFramer ::configure(U8 vcId, U8 mapId) {
+void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
     // Virtual Channel ID is 6 bits (per CCSDS 732.1-B-3 Section 4.1.2.4)
     FW_ASSERT((vcId & ~0x3F) == 0, static_cast<FwAssertArgType>(vcId));
     // MAP ID is 4 bits (per CCSDS 732.1-B-3 Section 4.1.2.5)
     FW_ASSERT((mapId & ~0x0F) == 0, static_cast<FwAssertArgType>(mapId));
     this->m_vcId = vcId;
+    this->m_spacecraftId = spacecraftId;
     this->m_mapId = mapId;
 }
 
@@ -52,7 +53,7 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
     tfvnScidVcidMap |= static_cast<U32>(USLPHeaderSubfields::frameVersionValue)
                        << USLPHeaderSubfields::frameVersionOffset;
     // Spacecraft ID (Standard 4.1.2.2.3)
-    tfvnScidVcidMap |= static_cast<U32>(ComCfg::SpacecraftId) << USLPHeaderSubfields::spacecraftIdOffset;
+    tfvnScidVcidMap |= static_cast<U32>(this->m_spacecraftId) << USLPHeaderSubfields::spacecraftIdOffset;
     // Source-or-destination identifier: 0 = source (Standard 4.1.2.3.4)
     tfvnScidVcidMap |= 0x0 << USLPHeaderSubfields::sourceOrDestOffset;
     // Virtual Channel ID (Standard 4.1.2.4)

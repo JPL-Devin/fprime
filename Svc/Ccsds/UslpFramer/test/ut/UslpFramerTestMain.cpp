@@ -16,6 +16,11 @@ TEST(UslpFramer, testNominalFraming) {
     tester.testNominalFraming();
 }
 
+TEST(UslpFramer, testConfiguredSpacecraftId) {
+    Svc::Ccsds::UslpFramerTester tester;
+    tester.testConfiguredSpacecraftId();
+}
+
 TEST(UslpFramer, testVcfCountIncrementAndWrap) {
     Svc::Ccsds::UslpFramerTester tester;
     tester.testVcfCountIncrementAndWrap();

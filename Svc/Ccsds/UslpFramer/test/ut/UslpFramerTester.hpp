@@ -47,6 +47,7 @@ class UslpFramerTester final : public UslpFramerGTestBase {
 
     void testComStatusPassthrough();
     void testNominalFraming();
+    void testConfiguredSpacecraftId();
     void testVcfCountIncrementAndWrap();
     void testIdleFillGaps();
     void testConfigureInvalidArgs();
@@ -88,6 +89,9 @@ class UslpFramerTester final : public UslpFramerGTestBase {
 
     //! Number of frames sent so far in the current test (index into dataOut history)
     U32 m_framesSent;
+
+    //! Spacecraft ID expected in produced frames
+    U16 m_spacecraftId = ComCfg::SpacecraftId;
 };
 
 }  // namespace Ccsds
