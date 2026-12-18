@@ -794,7 +794,9 @@ void ComQueueTester ::testReadyFirst() {
 }
 
 void ComQueueTester ::testContextData() {
+    // Legacy ports read the APID from the leading packet descriptor (big-endian FwPacketDescriptorType)
     U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    writeDescriptor(data, static_cast<FwPacketDescriptorType>(ComCfg::Apid::FW_PACKET_FILE));
     Fw::ComBuffer comBuffer(&data[0], sizeof(data));
     Fw::Buffer buffer(&data[0], sizeof(data));
     configure();
@@ -806,6 +808,7 @@ void ComQueueTester ::testContextData() {
         FwIndexType expectedApid = portNum;
         auto emittedContext = this->fromPortHistory_dataOut->at(portNum).context;
         ASSERT_EQ(expectedApid, emittedContext.get_comQueueIndex());
+        ASSERT_EQ(emittedContext.get_apid(), ComCfg::Apid::FW_PACKET_FILE);
     }
     clearFromPortHistory();
 
@@ -816,9 +819,320 @@ void ComQueueTester ::testContextData() {
         FwIndexType expectedApid = portNum + ComQueue::COM_PORT_COUNT;
         auto emittedContext = this->fromPortHistory_dataOut->at(portNum).context;
         ASSERT_EQ(expectedApid, emittedContext.get_comQueueIndex());
+        ASSERT_EQ(emittedContext.get_apid(), ComCfg::Apid::FW_PACKET_FILE);
     }
     clearFromPortHistory();
     component.cleanup();
+}
+
+void ComQueueTester ::writeDescriptor(U8* data, FwPacketDescriptorType descriptor) {
+    // Big-endian, independent of the configured width of FwPacketDescriptorType
+    for (FwSizeType i = 0; i < sizeof(descriptor); i++) {
+        data[i] = static_cast<U8>(descriptor >> (8 * (sizeof(descriptor) - 1 - i)));
+    }
+}
+
+void ComQueueTester ::testLegacyMalformedDescriptor() {
+    // Legacy ports read the descriptor when the message is received, including for a disabled queue
+    ComQueue::QueueConfigurationTable configurationTable;
+    for (FwIndexType i = 0; i < ComQueue::TOTAL_PORT_COUNT; i++) {
+        configurationTable.entries[i].priority = i;
+        configurationTable.entries[i].depth = (i == 0) ? 0 : 2;
+    }
+    component.configure(configurationTable, 0, mallocAllocator);
+
+    U8 shortData[1] = {0};
+    Fw::ComBuffer shortCom(&shortData[0], sizeof(shortData));
+    Fw::Buffer shortBuffer(&shortData[0], sizeof(shortData));
+    U8 invalidData[BUFFER_LENGTH] = BUFFER_DATA;
+    writeDescriptor(invalidData, 0x7F7F);  // not a ComCfg::Apid value
+    Fw::ComBuffer invalidCom(&invalidData[0], sizeof(invalidData));
+
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_comPacketQueueIn(0, shortCom, 0);  // disabled queue
+            dispatchAll();
+        },
+        "ComQueue.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_comPacketQueueIn(1, shortCom, 0);
+            dispatchAll();
+        },
+        "ComQueue.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_bufferQueueIn(0, shortBuffer);
+            dispatchAll();
+        },
+        "ComQueue.cpp");
+    ASSERT_DEATH_IF_SUPPORTED(
+        {
+            invoke_to_comPacketQueueIn(1, invalidCom, 0);
+            dispatchAll();
+        },
+        "Assert");
+    component.cleanup();
+}
+
+ComCfg::FrameContext ComQueueTester ::makeContext(U16 seed) {
+    // Every field differs from its default so that a clobbered field is detected
+    ComCfg::FrameContext context;
+    context.set_comQueueIndex(99);  // owned by ComQueue: must be overwritten on emission
+    context.set_apid(ComCfg::Apid::FW_PACKET_DP);
+    context.set_pktType(ComCfg::SppPacketType::SPP_COMMAND);
+    context.set_hasSecHdr(true);
+    context.set_sequenceFlags(1);
+    context.set_sequenceCount(static_cast<U16>(1000 + seed));
+    context.set_vcId(2);
+    context.set_pvn(ComCfg::Pvn::ENCAPSULATION_PACKET_PROTOCOL);
+    context.set_sendNow(true);
+    context.set_saIndex(static_cast<U16>(3 + seed));
+    context.set_firstHeaderPointer(static_cast<U16>(5 + seed));
+    return context;
+}
+
+void ComQueueTester ::testQueueSendWithContext() {
+    // One byte cannot hold a packet descriptor: the context-aware ports must not read one
+    U8 data[1] = {0xFF};
+    Fw::ComBuffer comBuffer(&data[0], sizeof(data));
+    Fw::Buffer buffer(&data[0], sizeof(data));
+    configure();
+
+    // Context-aware ports carry the context explicitly; the packet data needs no descriptor.
+    // Each port gets a distinct context.
+    for (FwIndexType portNum = 0; portNum < ComQueue::COM_PORT_COUNT; portNum++) {
+        const ComCfg::FrameContext context = makeContext(static_cast<U16>(portNum));
+        invoke_to_comPacketQueueWithContextIn(portNum, comBuffer, context);
+        emitOneAndCheck(portNum, comBuffer.getBuffAddr(), comBuffer.getSize());
+        ComCfg::FrameContext expected = context;
+        expected.set_comQueueIndex(portNum);
+        ASSERT_EQ(this->fromPortHistory_dataOut->at(portNum).context, expected);
+    }
+    clearFromPortHistory();
+
+    for (FwIndexType portNum = 0; portNum < ComQueue::BUFFER_PORT_COUNT; portNum++) {
+        const ComCfg::FrameContext context = makeContext(static_cast<U16>(100 + portNum));
+        invoke_to_bufferQueueWithContextIn(portNum, buffer, context);
+        emitOneAndCheck(portNum, buffer.getData(), buffer.getSize());
+        ComCfg::FrameContext expected = context;
+        expected.set_comQueueIndex(portNum + ComQueue::COM_PORT_COUNT);
+        ASSERT_EQ(this->fromPortHistory_dataOut->at(portNum).context, expected);
+        ASSERT_from_bufferReturnOut(portNum, buffer);
+    }
+    ASSERT_from_bufferReturnOut_SIZE(ComQueue::BUFFER_PORT_COUNT);
+    clearFromPortHistory();
+    component.cleanup();
+}
+
+void ComQueueTester ::testQueueMixedLegacyAndContext() {
+    // Legacy and context-aware ports with the same index feed the same queue: entries keep their
+    // order and each keeps its own context
+    U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    writeDescriptor(data, static_cast<FwPacketDescriptorType>(ComCfg::Apid::FW_PACKET_LOG));
+    Fw::ComBuffer comBuffer(&data[0], sizeof(data));
+    Fw::Buffer buffer(&data[0], sizeof(data));
+    configure();
+
+    const FwIndexType comPort = ComQueue::COM_PORT_COUNT - 1;
+    const FwIndexType bufferPort = ComQueue::BUFFER_PORT_COUNT - 1;
+    const ComCfg::FrameContext first = makeContext(1);
+    const ComCfg::FrameContext third = makeContext(3);
+    ComCfg::FrameContext legacy;
+    legacy.set_apid(ComCfg::Apid::FW_PACKET_LOG);
+
+    // Com queue: context-aware, legacy, context-aware
+    invoke_to_comPacketQueueWithContextIn(comPort, comBuffer, first);
+    invoke_to_comPacketQueueIn(comPort, comBuffer, 0);
+    invoke_to_comPacketQueueWithContextIn(comPort, comBuffer, third);
+    dispatchAll();
+    const ComCfg::FrameContext comExpected[] = {first, legacy, third};
+    for (FwIndexType i = 0; i < 3; i++) {
+        emitOneAndCheck(i, comBuffer.getBuffAddr(), comBuffer.getSize());
+        ComCfg::FrameContext expected = comExpected[i];
+        expected.set_comQueueIndex(comPort);
+        ASSERT_EQ(this->fromPortHistory_dataOut->at(i).context, expected);
+    }
+    clearFromPortHistory();
+
+    // Buffer queue: legacy, context-aware
+    invoke_to_bufferQueueIn(bufferPort, buffer);
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, third);
+    dispatchAll();
+    const ComCfg::FrameContext bufferExpected[] = {legacy, third};
+    for (FwIndexType i = 0; i < 2; i++) {
+        emitOneAndCheck(i, buffer.getData(), buffer.getSize());
+        ComCfg::FrameContext expected = bufferExpected[i];
+        expected.set_comQueueIndex(bufferPort + ComQueue::COM_PORT_COUNT);
+        ASSERT_EQ(this->fromPortHistory_dataOut->at(i).context, expected);
+    }
+    ASSERT_from_bufferReturnOut_SIZE(2);
+    ASSERT_from_bufferReturnOut(0, buffer);
+    ASSERT_from_bufferReturnOut(1, buffer);
+
+    // Flushing a queue that holds context-aware buffers returns them to the sender
+    clearFromPortHistory();
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, first);
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, third);
+    dispatchAll();
+    sendCmd_FLUSH_QUEUE(0, 0, QueueType::BUFFER_QUEUE, bufferPort);
+    dispatchAll();
+    ASSERT_from_bufferReturnOut_SIZE(2);
+    ASSERT_from_bufferReturnOut(0, buffer);
+    ASSERT_from_bufferReturnOut(1, buffer);
+    ASSERT_EQ(this->m_lastBufferReturnPort, bufferPort);
+    ASSERT_from_dataOut_SIZE(0);
+
+    clearFromPortHistory();
+    component.cleanup();
+}
+
+void ComQueueTester ::testQueueOverflowWithContext() {
+    ComQueue::QueueConfigurationTable configurationTable;
+    for (FwIndexType i = 0; i < ComQueue::TOTAL_PORT_COUNT; i++) {
+        configurationTable.entries[i].priority = i;
+        configurationTable.entries[i].depth = 1;
+    }
+    component.configure(configurationTable, 0, mallocAllocator);
+
+    U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    Fw::ComBuffer comBuffer(&data[0], sizeof(data));
+    Fw::Buffer buffer(&data[0], sizeof(data));
+    const ComCfg::FrameContext context = makeContext(0);
+
+    // Fill each depth-1 com queue, then overflow it
+    for (FwIndexType portNum = 0; portNum < ComQueue::COM_PORT_COUNT; portNum++) {
+        clearHistory();
+        invoke_to_comPacketQueueWithContextIn(portNum, comBuffer, context);
+        dispatchAll();
+        invoke_to_comPacketQueueWithContextIn(portNum, comBuffer, context);
+        dispatchAll();
+        ASSERT_EVENTS_QueueOverflow_SIZE(1);
+        ASSERT_EVENTS_QueueOverflow(0, QueueType::COM_QUEUE, portNum);
+    }
+
+    // Fill each depth-1 buffer queue, then overflow it: the overflowed buffer must be returned on its own port
+    for (FwIndexType portNum = 0; portNum < ComQueue::BUFFER_PORT_COUNT; portNum++) {
+        clearHistory();
+        invoke_to_bufferQueueWithContextIn(portNum, buffer, context);
+        dispatchAll();
+        invoke_to_bufferQueueWithContextIn(portNum, buffer, context);
+        dispatchAll();
+        ASSERT_EVENTS_QueueOverflow_SIZE(1);
+        ASSERT_EVENTS_QueueOverflow(0, QueueType::BUFFER_QUEUE, portNum);
+        ASSERT_from_bufferReturnOut_SIZE(1);
+        ASSERT_from_bufferReturnOut(0, buffer);
+        ASSERT_EQ(this->m_lastBufferReturnPort, portNum);
+    }
+
+    clearFromPortHistory();
+    component.cleanup();
+}
+
+void ComQueueTester ::testDropOldestWithContext() {
+    // With DROP_OLDEST, the surviving entry must carry the newer sender's context
+    ComQueue::QueueConfigurationTable configurationTable;
+    for (FwIndexType i = 0; i < ComQueue::TOTAL_PORT_COUNT; i++) {
+        configurationTable.entries[i].priority = i;
+        configurationTable.entries[i].depth = 1;
+        configurationTable.entries[i].overflowMode = Types::QUEUE_DROP_OLDEST;
+    }
+    component.configure(configurationTable, 0, mallocAllocator);
+
+    U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    Fw::ComBuffer comBuffer(&data[0], sizeof(data));
+    const ComCfg::FrameContext older = makeContext(1);
+    const ComCfg::FrameContext newer = makeContext(2);
+
+    invoke_to_comPacketQueueWithContextIn(0, comBuffer, older);
+    invoke_to_comPacketQueueWithContextIn(0, comBuffer, newer);
+    dispatchAll();
+    ASSERT_EVENTS_QueueOverflow_SIZE(1);
+    ASSERT_EVENTS_QueueOverflow(0, QueueType::COM_QUEUE, 0);
+
+    emitOneAndCheck(0, comBuffer.getBuffAddr(), comBuffer.getSize());
+    ComCfg::FrameContext expected = newer;
+    expected.set_comQueueIndex(0);
+    ASSERT_EQ(this->fromPortHistory_dataOut->at(0).context, expected);
+
+    // Same on the last buffer queue: the older buffer is returned to its sender
+    clearHistory();
+    Fw::Buffer buffer(&data[0], sizeof(data));
+    const FwIndexType bufferPort = ComQueue::BUFFER_PORT_COUNT - 1;
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, older);
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, newer);
+    dispatchAll();
+    ASSERT_EVENTS_QueueOverflow_SIZE(1);
+    ASSERT_EVENTS_QueueOverflow(0, QueueType::BUFFER_QUEUE, bufferPort);
+    ASSERT_from_bufferReturnOut_SIZE(1);
+    ASSERT_from_bufferReturnOut(0, buffer);
+    ASSERT_EQ(this->m_lastBufferReturnPort, bufferPort);
+
+    emitOneAndCheck(0, buffer.getData(), buffer.getSize());
+    expected = newer;
+    expected.set_comQueueIndex(bufferPort + ComQueue::COM_PORT_COUNT);
+    ASSERT_EQ(this->fromPortHistory_dataOut->at(0).context, expected);
+
+    clearFromPortHistory();
+    component.cleanup();
+}
+
+void ComQueueTester ::testAsyncIngressDropWithContext() {
+    this->clearHistory();
+    const FwSizeType asyncDepth = this->component.m_queue.getDepth();
+    ASSERT_GT(asyncDepth, 0);
+
+    // Keep the managed queues larger than the async message queue so they cannot cause the observed loss
+    ComQueue::QueueConfigurationTable configurationTable;
+    for (FwIndexType i = 0; i < ComQueue::TOTAL_PORT_COUNT; i++) {
+        configurationTable.entries[i].priority = i;
+        configurationTable.entries[i].depth = asyncDepth + 2;
+    }
+    this->component.configure(configurationTable, 0, mallocAllocator);
+
+    U8 data[BUFFER_LENGTH] = BUFFER_DATA;
+    Fw::ComBuffer packet(data, sizeof(data));
+    Fw::Buffer buffer(data, sizeof(data));
+    const ComCfg::FrameContext context = makeContext(0);
+    const FwIndexType comPort = ComQueue::COM_PORT_COUNT - 1;
+    const FwIndexType bufferPort = ComQueue::BUFFER_PORT_COUNT - 1;
+
+    // Fill the async queue with com packets, then force one drop on the last port of each context-aware array
+    for (FwSizeType i = 0; i < asyncDepth + 1; i++) {
+        invoke_to_comPacketQueueWithContextIn(comPort, packet, context);
+    }
+    invoke_to_bufferQueueWithContextIn(bufferPort, buffer, context);
+    ASSERT_EQ(this->component.m_queue.getMessagesAvailable(), asyncDepth);
+    ASSERT_from_bufferReturnOut_SIZE(1);
+    ASSERT_from_bufferReturnOut(0, buffer);
+    ASSERT_EQ(this->m_lastBufferReturnPort, bufferPort);
+
+    this->dispatchAll();
+    ASSERT_EVENTS_QueueOverflow_SIZE(0);
+
+    ComQueueIngressDrops expectedComDrops;
+    for (U32 i = 0; i < expectedComDrops.SIZE; i++) {
+        expectedComDrops[i] = 0;
+    }
+    expectedComDrops[comPort] = 1;
+    BuffQueueIngressDrops expectedBuffDrops;
+    for (U32 i = 0; i < expectedBuffDrops.SIZE; i++) {
+        expectedBuffDrops[i] = 0;
+    }
+    expectedBuffDrops[bufferPort] = 1;
+    invoke_to_run(0, 0);
+    this->dispatchAll();
+    ASSERT_TLM_comIngressDropped_SIZE(1);
+    ASSERT_TLM_comIngressDropped(0, expectedComDrops);
+    ASSERT_TLM_buffIngressDropped_SIZE(1);
+    ASSERT_TLM_buffIngressDropped(0, expectedBuffDrops);
+
+    this->component.cleanup();
+}
+
+void ComQueueTester ::from_bufferReturnOut_handler(FwIndexType portNum, Fw::Buffer& fwBuffer) {
+    this->m_lastBufferReturnPort = portNum;
+    this->pushFromPortEntry_bufferReturnOut(fwBuffer);
 }
 
 void ComQueueTester ::from_dataOut_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {

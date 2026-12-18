@@ -116,6 +116,44 @@ TEST(Nominal, ContextData) {
     tester.testContextData();
 }
 
+TEST(Nominal, SendWithContext) {
+    REQUIREMENT("SVC-COMQUEUE-014");
+    Svc::ComQueueTester tester;
+    tester.testQueueSendWithContext();
+}
+
+TEST(Nominal, MixedLegacyAndContext) {
+    REQUIREMENT("SVC-COMQUEUE-014");
+    COMMENT("Legacy and context-aware ports share queues; each entry keeps its order and its own context.");
+    Svc::ComQueueTester tester;
+    tester.testQueueMixedLegacyAndContext();
+}
+
+TEST(OverflowModes, DropOldestWithContext) {
+    REQUIREMENT("SVC-COMQUEUE-014");
+    Svc::ComQueueTester tester;
+    tester.testDropOldestWithContext();
+}
+
+TEST(OffNominal, LegacyMalformedDescriptor) {
+    COMMENT("Legacy ports assert on data without a valid packet descriptor when the message is received.");
+    Svc::ComQueueTester tester;
+    tester.testLegacyMalformedDescriptor();
+}
+
+TEST(Nominal, OverflowWithContext) {
+    REQUIREMENT("SVC-COMQUEUE-010");
+    Svc::ComQueueTester tester;
+    tester.testQueueOverflowWithContext();
+}
+
+TEST(OffNominal, AsyncIngressDropWithContext) {
+    REQUIREMENT("SVC-COMQUEUE-013");
+    COMMENT("Count context-aware ingress messages rejected by the async queue and return rejected buffers.");
+    Svc::ComQueueTester tester;
+    tester.testAsyncIngressDropWithContext();
+}
+
 TEST(QueueModes, FIFOMode) {
     Svc::ComQueueTester tester;
     tester.testFIFOMode();
