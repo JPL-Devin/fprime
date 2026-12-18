@@ -22,10 +22,9 @@ module Svc {
 
     @ Component used to queue buffer types
     active component ComQueue {
-
-      # ----------------------------------------------------------------------
-      # General ports
-      # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#General ports
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
       @ Port for emitting data ready to be sent
       output port dataOut: Svc.ComDataWithContext
@@ -42,6 +41,9 @@ module Svc {
       @ Port array for receiving Fw::ComBuffers along with a ComCfg.FrameContext
       @ set by the sender (e.g. carrying the APID). Shares queues with comPacketQueueIn:
       @ port index N of either array feeds com queue N.
+      @ The context is emitted as received, except comQueueIndex: the sender sets apid,
+      @ leaves the other fields at their defaults unless the downstream framers are known
+      @ to accept the values, and sends at least one byte of data.
       async input port comPacketQueueWithContextIn: [ComQueueComPorts] Svc.ComPacketWithContext hook
 
       @ Port array for receiving Fw::Buffers
@@ -53,7 +55,10 @@ module Svc {
       @ Port array for receiving Fw::Buffers along with a ComCfg.FrameContext
       @ set by the sender (e.g. carrying the APID). Shares queues with bufferQueueIn:
       @ port index N of either array feeds buffer queue N. Buffer ownership is
-      @ returned on bufferReturnOut[N].
+      @ returned on bufferReturnOut[N], without the context.
+      @ The context is emitted as received, except comQueueIndex: the sender sets apid,
+      @ leaves the other fields at their defaults unless the downstream framers are known
+      @ to accept the values, and sends at least one byte of data.
       async input port bufferQueueWithContextIn: [ComQueueBufferPorts] Svc.ComDataWithContext hook
 
       @ Port array for returning ownership of Fw::Buffer to its original sender
@@ -68,9 +73,9 @@ module Svc {
       @ Internal port that performs the run work on the component thread
       internal port runInternal hook
 
-      # ----------------------------------------------------------------------
-      # Special ports
-      # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#Special ports
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
       @ Command receive port
       command recv port CmdDisp

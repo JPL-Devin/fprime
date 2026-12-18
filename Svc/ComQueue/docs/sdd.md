@@ -75,9 +75,18 @@ Each queued message is stored together with a `ComCfg.FrameContext`, which is em
 On the legacy `comPacketQueueIn`/`bufferQueueIn` ports, the context's APID is derived from the
 `FwPacketDescriptorType` value at the front of the data. On the context-aware
 `comPacketQueueWithContextIn`/`bufferQueueWithContextIn` ports, the sender supplies the context (e.g. carrying a
-project-specific APID), so the data does not need to carry a packet descriptor. Port index N of a legacy array and its
+project-specific APID), so `Svc::ComQueue` does not need the data to carry a packet descriptor. Whether the descriptor can be omitted end to
+end depends on the framer and the ground system; see
+[Add Custom Uplink and Downlink Data Types](../../../docs/how-to/develop/custom-uplink-downlink-data.md). Port index N of a legacy array and its
 context-aware counterpart feed the same queue N. The `comQueueIndex` field of the context is owned by `Svc::ComQueue`
 and is overwritten before emission. The legacy ports are deprecated and will be removed in a future release.
+
+`Svc::ComQueue` does not validate the context received on the context-aware ports: every field except
+`comQueueIndex` reaches the framers as the sender set it. A sender sets `apid` and leaves the remaining fields at
+their defaults unless it knows the downstream framers accept the values (for example, `Svc::Ccsds::TmFramer` asserts
+on a `vcId` above 7 and `Svc::Ccsds::SpacePacketFramer` asserts on an APID above 11 bits or on empty data). Buffers
+received on `bufferQueueWithContextIn` are returned on `bufferReturnOut` as plain `Fw::Buffer`s; the context is not
+returned.
 
 > [!NOTE]
 > ComQueue also has the port instances for autocoded functionality for events, telemetry and time.
@@ -117,8 +126,10 @@ Buffers are queued when in `WAITING` state.
 
 `Svc::ComQueue` has the following constants, that are configured in `AcConstants.fpp`:
 
-1. `ComQueueComPorts`: number of ports of `Fw.Com` type in the `comPacketQueueIn` port array.
-2. `ComQueueBufferPorts`: number of ports of `Fw.BufferSend` type in the `bufferQueueIn` port array.
+1. `ComQueueComPorts`: number of ports in each of the `comPacketQueueIn` and `comPacketQueueWithContextIn` port
+   arrays, and number of com queues.
+2. `ComQueueBufferPorts`: number of ports in each of the `bufferQueueIn`, `bufferQueueWithContextIn` and
+   `bufferReturnOut` port arrays, and number of buffer queues.
 
 #### Runtime Setup
 
@@ -131,7 +142,8 @@ and an allocator of `Fw::MemAllocator`. The `configure` method foes the followin
    2. Ensures that priority values range from 0 to the total size value
    3. Ensures that every entry in the queue containing the prioritized order of the com buffer and buffer data have been 
    initialized. 
-   4. Ensures that there is enough memory for the com buffer and buffer data we want to process
+   4. Ensures that there is enough memory for the com buffer and buffer data we want to process. Each queue slot
+   holds one `Fw::ComBuffer` or `Fw::Buffer` plus one `ComCfg.FrameContext`
    5. Skips storage setup for any entry with a depth of 0; such a queue is disabled and always overflows
    6. Asserts that at least one entry has a non-zero depth
 
@@ -142,8 +154,9 @@ The `bufferQueueIn` port handler receives an `Fw::Buffer` data type and a port n
 It does the following:
 
 1. Ensures that the port number is between zero and the value of the buffer size 
-2. Enqueue the buffer onto the `m_queues` instance 
-3. Returns a warning if `m_queues` is full
+2. Builds a `ComCfg.FrameContext` whose APID is read from the `FwPacketDescriptorType` at the front of the data
+3. Enqueue the buffer and its context onto the `m_queues` instance 
+4. Returns a warning if `m_queues` is full
 
 In the case where the component is already in `READY` state, this will process the queue immediately after the buffer
 is added to the queue.
@@ -153,11 +166,18 @@ The `comPacketQueueIn` port handler receives an `Fw::ComBuffer` data type and a 
 It does the following:
 
 1. Ensures that the port number is between zero and the value of the com buffer size
-2. Enqueue the com buffer onto the `m_queues` instance
-3. Returns a warning if `m_queues` is full
+2. Builds a `ComCfg.FrameContext` whose APID is read from the `FwPacketDescriptorType` at the front of the data
+3. Enqueue the com buffer and its context onto the `m_queues` instance
+4. Returns a warning if `m_queues` is full
 
 In the case where the component is already in `READY` state, this will process the
 queue immediately after the buffer is added to the queue.
+
+#### bufferQueueWithContextIn and comPacketQueueWithContextIn
+These handlers behave as `bufferQueueIn` and `comPacketQueueIn`, except that the `ComCfg.FrameContext` is the one
+received on the port and the data is not read. A buffer that `bufferQueueWithContextIn` cannot enqueue is returned
+on `bufferReturnOut`. Messages rejected by the component's async message queue are counted in the same ingress drop
+counters as the legacy port of the same index.
 
 #### comStatusIn
 The `comStatusIn` port handler receives a `Fw::Success` status. This triggers the component's state machine to change
@@ -172,10 +192,10 @@ The `run` port handler does the following:
 ### 3.6. Helper Functions
 
 #### sendComBuffer
-Stores the com buffer message, sends the com buffer message on the output port, and then sets the send state to waiting.
+Stores the com buffer message, sets `comQueueIndex` in the context stored with it, sends both on the output port, and then sets the send state to waiting.
 
 #### sendBuffer
-Stores the buffer message, sends the buffer message on the output port, and then sets the send state to waiting.
+Stores the buffer message, sets `comQueueIndex` in the context stored with it, sends both on the output port, and then sets the send state to waiting.
 
 #### processQueue
 In a bounded loop that is constrained by the total size of the queue that contains both
@@ -291,6 +311,7 @@ sequenceDiagram
 | Documented | Observed |
 |---|---|
 | The state machine transitions when a status is received | A status received on `comStatusIn` while in `READY` (no send outstanding) is a FATAL assertion |
+| The legacy ports read the APID from the packet descriptor | Data shorter than `FwPacketDescriptorType`, or a descriptor that is not a `ComCfg.Apid` value, on `comPacketQueueIn`/`bufferQueueIn` is a FATAL assertion when the message is received, even if the queue is full or disabled |
 
 ### Assumptions
 

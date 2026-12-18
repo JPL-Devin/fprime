@@ -122,6 +122,19 @@ TEST(Nominal, SendWithContext) {
     tester.testQueueSendWithContext();
 }
 
+TEST(Nominal, MixedLegacyAndContext) {
+    REQUIREMENT("SVC-COMQUEUE-014");
+    COMMENT("Legacy and context-aware ports share queues; each entry keeps its order and its own context.");
+    Svc::ComQueueTester tester;
+    tester.testQueueMixedLegacyAndContext();
+}
+
+TEST(OverflowModes, DropOldestWithContext) {
+    REQUIREMENT("SVC-COMQUEUE-014");
+    Svc::ComQueueTester tester;
+    tester.testDropOldestWithContext();
+}
+
 TEST(Nominal, OverflowWithContext) {
     REQUIREMENT("SVC-COMQUEUE-010");
     Svc::ComQueueTester tester;

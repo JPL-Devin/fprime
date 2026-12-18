@@ -53,6 +53,8 @@ Both variants provide the standard **F´ framer/deframer + router + ComQueue** p
 
 These subtopologies focus on the **F´ communications protocol**. They do **not** provide CCSDS framing/deframing nor CDH capabilities.
 
+The F´ frame has no APID field. Data sent through the context-aware `comPacketQueueWithContextIn` and `bufferQueueWithContextIn` ports must still begin with a packet descriptor equal to `context.apid`.
+
 ---
 
 ## 3. Usage

@@ -33,7 +33,7 @@ The descriptor tells the stack (and the ground system) how to interpret the user
 | `FW_PACKET_FILE` | `[file packet: START/DATA/END/CANCEL]` |
 | `MY_PROJECT_DATA` (custom) | `[project-defined fields]` |
 
-For a custom APID, the user data format is entirely up to the project. When using the context-aware `Svc.ComQueue` input ports (see below), the APID travels in the `ComCfg::FrameContext` alongside the buffer and the leading descriptor may be omitted entirely — the framework passes the payload through opaquely. Only the deprecated legacy queue ports read the leading descriptor from the buffer.
+For a custom APID, the user data format is entirely up to the project. When using the context-aware `Svc.ComQueue` input ports (see below), the APID travels in the `ComCfg::FrameContext` alongside the buffer and the flight software no longer reads the leading descriptor — the framework passes the payload through opaquely. Only the deprecated legacy queue ports read the leading descriptor from the buffer. Whether the descriptor can be left out of the data depends on the framing protocol and the ground system; see the warning in [section 2](#2-downlink-sending-custom-data).
 
 When the CCSDS stack is used, each such packet is carried as the payload of a CCSDS Space Packet ([CCSDS 133.0-B-2](https://ccsds.org/Pubs/133x0b2e2.pdf)), whose 6-byte primary header carries the APID and a per-APID sequence count:
 
@@ -80,11 +80,11 @@ Notes:
 
 `Svc.ComQueue` stores a `ComCfg::FrameContext` with each queued message and passes it down the framing stack; the `Svc.Ccsds.SpacePacketFramer` uses `context.apid` to fill the Space Packet header. The APID enters that context in one of two ways, depending on which input port the producer uses:
 
-- **Context-aware ports (recommended)** — `comPacketQueueWithContextIn` (`Svc.ComPacketWithContext`) and `bufferQueueWithContextIn` (`Svc.ComDataWithContext`) receive the `FrameContext` directly from the sender. The producer sets the APID in the context, and the data buffer carries only the payload — no leading packet descriptor is required:
+- **Context-aware ports (recommended)** — `comPacketQueueWithContextIn` (`Svc.ComPacketWithContext`) and `bufferQueueWithContextIn` (`Svc.ComDataWithContext`) receive the `FrameContext` directly from the sender. The producer sets the APID in the context, and `Svc.ComQueue` does not read a packet descriptor from the data:
 
   ```cpp
   Fw::Buffer buffer = /* allocated from a buffer manager */;
-  // ... serialize payload data (no descriptor needed) ...
+  // ... serialize payload data (ComQueue reads no descriptor from it) ...
   ComCfg::FrameContext context;
   context.set_apid(ComCfg::Apid::MY_PROJECT_DATA);
   this->dataOut_out(0, buffer, context);
@@ -104,7 +104,12 @@ Notes:
   These ports are deprecated and will be removed in a future release. The standard F´ data types continue to carry their packet descriptor as part of their packet format, which remains valid (the descriptor is simply redundant with the context APID on the context-aware ports).
 
 > [!WARNING]
-> Omitting the leading descriptor is only possible when the framing protocol carries the APID out of band, as the CCSDS Space Packet header does. The F´ Protocol frame (`Svc.ComFprime`, `Svc.FprimeFramer`) has no APID field: the ground deframer reads the APID from the first bytes of the payload. On that stack, data sent through the context-aware ports must still begin with a packet descriptor equal to `context.apid`.
+> The leading descriptor can be left out of the data only when both the framing protocol and the ground system take the APID from somewhere else, as a ground system that routes on the CCSDS Space Packet header does. Keep a packet descriptor equal to `context.apid` at the front of the data in these cases:
+>
+> - **F´ Protocol** (`Svc.ComFprime`, `Svc.FprimeFramer`): the frame has no APID field, so the ground reads the APID from the first bytes of the payload.
+> - **F´ GDS, on any stack**: the F´ GDS strips the Space Packet header and selects the data handler from the descriptor at the front of the packet data.
+
+`Svc.ComQueue` forwards the context as received, except `comQueueIndex`, which it overwrites. Set `apid` and leave the other fields at their defaults unless the framers downstream are known to accept the values: for example `Svc.Ccsds.TmFramer` asserts on a `vcId` above 7. Send at least one byte of data.
 
 ### Add a queue input port
 
@@ -194,7 +199,7 @@ The F´ GDS natively produces and consumes only the standard F´ data types. Pro
 > [!NOTE]
 > Custom APID and data-type support is outside the primary scope of the F´ GDS. The available support is minimal and projects should expect to provide their own GDS plugin or application code.
 
-- **Downlink**: implement a [Data Handler plugin](../../reference/gds-plugins/data-handler.md) registered for your custom descriptor to consume the data on the ground (log it, forward it to another service, etc.).
+- **Downlink**: implement a [Data Handler plugin](../../reference/gds-plugins/data-handler.md) registered for your custom descriptor to consume the data on the ground (log it, forward it to another service, etc.). The F´ GDS reads that descriptor from the front of the packet data, so the flight side must keep it there (see the warning in section 2).
 - **Uplink**: sending custom-APID data from the ground is project-specific; a common approach is a custom GDS application or plugin that builds the packet (APID + payload) and submits it through the GDS uplink path.
 
 If you are integrating with a non-F´ ground system, refer to that GDS's documentation for instructions on defining and handling custom packet types and APIDs.

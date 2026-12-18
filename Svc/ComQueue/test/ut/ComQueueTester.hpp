@@ -102,7 +102,11 @@ class ComQueueTester : public ComQueueGTestBase {
 
     void testQueueSendWithContext();
 
+    void testQueueMixedLegacyAndContext();
+
     void testQueueOverflowWithContext();
+
+    void testDropOldestWithContext();
 
     void testAsyncIngressDropWithContext();
 
@@ -155,6 +159,15 @@ class ComQueueTester : public ComQueueGTestBase {
 
     //! Intercept from data out to return the call
     void from_dataOut_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) override;
+
+    //! Record which bufferReturnOut port returned the last buffer
+    void from_bufferReturnOut_handler(FwIndexType portNum, Fw::Buffer& fwBuffer) override;
+
+    //! Build a frame context whose fields all differ from their defaults
+    static ComCfg::FrameContext makeContext(U16 seed);
+
+    //! Port number of the last bufferReturnOut invocation
+    FwIndexType m_lastBufferReturnPort = -1;
 
   private:
     // ----------------------------------------------------------------------

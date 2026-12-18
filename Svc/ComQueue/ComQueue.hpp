@@ -36,6 +36,10 @@ class ComQueue final : public ComQueueComponentBase {
     //!< Count of Fw::Buffer input ports and thus Fw::Buffer queues
     static const FwIndexType BUFFER_PORT_COUNT = ComQueueComponentBase::NUM_BUFFERQUEUEIN_INPUT_PORTS;
 
+    static_assert(ComQueueComponentBase::NUM_COMPACKETQUEUEWITHCONTEXTIN_INPUT_PORTS == COM_PORT_COUNT,
+                  "Legacy and context-aware com port arrays must be the same size");
+    static_assert(ComQueueComponentBase::NUM_BUFFERQUEUEWITHCONTEXTIN_INPUT_PORTS == BUFFER_PORT_COUNT,
+                  "Legacy and context-aware buffer port arrays must be the same size");
     static_assert((COM_PORT_COUNT + BUFFER_PORT_COUNT) <= std::numeric_limits<FwIndexType>::max(),
                   "FwIndexType not large enough to hold com and buffer ports");
     //!< Total count of input buffer ports and thus total queues
@@ -92,7 +96,8 @@ class ComQueue final : public ComQueueComponentBase {
     template <typename DataType>
     class PairSerializer final : public Fw::Serializable {
       public:
-        PairSerializer(const DataType& data, const ComCfg::FrameContext& context) : m_data(data), m_context(context) {}
+        PairSerializer(const DataType& data, const ComCfg::FrameContext& context)
+            : Fw::Serializable(), m_data(data), m_context(context) {}
         Fw::SerializeStatus serializeTo(Fw::SerialBufferBase& buffer,
                                         Fw::Endianness mode = Fw::Endianness::BIG) const override {
             Fw::SerializeStatus status = buffer.serializeFrom(this->m_data, mode);
@@ -119,7 +124,8 @@ class ComQueue final : public ComQueueComponentBase {
     template <typename DataType>
     class PairDeserializer final : public Fw::Serializable {
       public:
-        PairDeserializer(DataType& data, ComCfg::FrameContext& context) : m_data(data), m_context(context) {}
+        PairDeserializer(DataType& data, ComCfg::FrameContext& context)
+            : Fw::Serializable(), m_data(data), m_context(context) {}
         Fw::SerializeStatus serializeTo(Fw::SerialBufferBase& buffer,
                                         Fw::Endianness mode = Fw::Endianness::BIG) const override {
             FW_ASSERT(false);  // PairDeserializer is read-only
@@ -227,7 +233,8 @@ class ComQueue final : public ComQueueComponentBase {
     // Handler implementations for user-defined typed input ports
     // ----------------------------------------------------------------------
 
-    //! Receive and queue a Fw::Buffer
+    //! Receive and queue a Fw::Buffer, reading the APID from the packet descriptor at the front of the data
+    //! Deprecated: use bufferQueueWithContextIn
     //!
     void bufferQueueIn_handler(const FwIndexType portNum, /*!< The port number*/
                                Fw::Buffer& fwBuffer /*!< Buffer containing packet data*/) override;
@@ -239,7 +246,8 @@ class ComQueue final : public ComQueueComponentBase {
                                           const ComCfg::FrameContext& context  //!< Frame context set by the sender
                                           ) override;
 
-    //! Receive and queue a Fw::ComBuffer
+    //! Receive and queue a Fw::ComBuffer, reading the APID from the packet descriptor at the front of the data
+    //! Deprecated: use comPacketQueueWithContextIn
     //!
     void comPacketQueueIn_handler(const FwIndexType portNum, /*!< The port number*/
                                   Fw::ComBuffer& data,       /*!< Buffer containing packet data*/
@@ -322,8 +330,21 @@ class ComQueue final : public ComQueueComponentBase {
 
     //! Builds a frame context whose APID is peeked from the packet descriptor at the front of the data
     //!
-    static ComCfg::FrameContext contextFromDescriptor(const U8* data,  //!< Pointer to the packet data
+    //! Asserts when the data is shorter than a packet descriptor
+    //!
+    static ComCfg::FrameContext contextFromDescriptor(U8* data,        //!< Pointer to the packet data, only read
                                                       FwSizeType size  //!< Size of the packet data
+    );
+
+    //! Counts an Fw::ComBuffer rejected by the async input queue
+    //!
+    void countComIngressDrop(FwIndexType portNum  //!< Com port the message arrived on
+    );
+
+    //! Counts an Fw::Buffer rejected by the async input queue and returns it to its sender
+    //!
+    void returnDroppedIngressBuffer(FwIndexType portNum,  //!< Buffer port the message arrived on
+                                    Fw::Buffer& buffer    //!< Buffer to return
     );
 
     //! Handles overflow events, throttling, and queue processing after an enqueue attempt
@@ -340,14 +361,14 @@ class ComQueue final : public ComQueueComponentBase {
     //!
     void sendComBuffer(Fw::ComBuffer& comBuffer,      //!< Reference to buffer to send
                        FwIndexType queueIndex,        //!< Index of the queue emitting the message
-                       ComCfg::FrameContext& context  //!< Frame context stored with the buffer
+                       ComCfg::FrameContext& context  //!< Frame context to emit; its comQueueIndex is overwritten
     );
 
     //! Send a chosen Fw::Buffer
     //!
     void sendBuffer(Fw::Buffer& buffer,            //!< Reference to buffer to send
                     FwIndexType queueIndex,        //!< Index of the queue emitting the message
-                    ComCfg::FrameContext& context  //!< Frame context stored with the buffer
+                    ComCfg::FrameContext& context  //!< Frame context to emit; its comQueueIndex is overwritten
     );
 
     void drainQueue(FwIndexType queueNum  //!< Index of the queue to drain
