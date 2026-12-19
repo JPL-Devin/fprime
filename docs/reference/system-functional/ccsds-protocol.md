@@ -8,6 +8,8 @@
 - [F Prime ApidManager SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/ApidManager/docs/sdd.md)
 - [F Prime TmFramer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/TmFramer/docs/sdd.md)
 - [F Prime TcDeframer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/TcDeframer/docs/sdd.md)
+- [F Prime UslpFramer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/UslpFramer/docs/sdd.md)
+- [F Prime UslpDeframer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/UslpDeframer/docs/sdd.md)
 - [F Prime AosFramer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/AosFramer/docs/sdd.md)
 - [F Prime AsmFramer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/AsmFramer/docs/sdd.md)
 - [F Prime CcsdsSdlsFramer SDD](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/CcsdsSdlsFramer/docs/sdd.md)
@@ -21,10 +23,11 @@
 - [CCSDS TC Space Data Link Protocol (232.0-B-4)](https://ccsds.org/Pubs/232x0b4e1c1.pdf)
 - [CCSDS TM Synchronization and Channel Coding (131.0-B-5)](https://ccsds.org/Pubs/131x0b5.pdf)
 - [CCSDS AOS Space Data Link Protocol (732.0-B-5)](https://ccsds.org/wp-content/uploads/gravity_forms/5-448e85c647331d9cbaf66c096458bdd5/2025/10/732x0b5ec1.pdf)
+- [CCSDS Unified Space Data Link Protocol (732.1-B-3)](https://ccsds.org/Pubs/732x1b3e1.pdf)
 
 ## Overview
 
-F Prime provides components implementing the Consultative Committee for Space Data Systems (CCSDS) protocols for missions requiring standards-compliant space communication. These components plug into the communication stack in place of (or alongside) the default F Prime protocol components, providing CCSDS-standard framing at multiple protocol layers. The implementation covers the Space Packet Protocol, TM and TC Space Data Link protocols, the AOS Space Data Link protocol, and the optional Attached Sync Marker of TM Synchronization and Channel Coding (131.0-B-5).
+F Prime provides components implementing the Consultative Committee for Space Data Systems (CCSDS) protocols for missions requiring standards-compliant space communication. These components plug into the communication stack in place of (or alongside) the default F Prime protocol components, providing CCSDS-standard framing at multiple protocol layers. The implementation covers the Space Packet Protocol, TM and TC Space Data Link protocols, the AOS Space Data Link protocol, the Unified Space Data Link Protocol (USLP), and the optional Attached Sync Marker of TM Synchronization and Channel Coding (131.0-B-5).
 
 ### Space Packet Protocol
 
@@ -51,6 +54,10 @@ The TC Deframer implements the CCSDS Telecommand (TC) Space Data Link Protocol (
 
 The AOS Framer implements the CCSDS Advanced Orbiting Systems (AOS) Space Data Link Protocol (732.0-B-5). AOS provides an alternative to TM for missions requiring more flexible virtual channel management.
 
+### Unified Space Data Link Protocol (USLP)
+
+The USLP Framer and USLP Deframer implement a restricted profile of the CCSDS Unified Space Data Link Protocol (732.1-B-3), and can be used in place of the TM Framer and TC Deframer. The USLP Framer builds downlink Transfer Frames that are either fixed-size (`ComCfg.UslpFrameFixedSize` octets, the default) or variable-length (sized to their payload, up to `ComCfg.UslpFrameFixedSize` octets); the USLP Deframer extracts payload data from variable-length uplink Transfer Frames. `Svc::FrameDetectors::CcsdsUslpFrameDetector` is the matching Frame Accumulator detector. The supported profile is described in the component SDDs.
+
 ### TM Synchronization (Attached Sync Marker)
 
 The optional [AsmFramer](https://github.com/nasa/fprime/blob/devel/Svc/Ccsds/AsmFramer/docs/sdd.md) prepends the CCSDS Attached Sync Marker (131.0-B-5 Section 9; default 32-bit `0x1ACFFC1D`, configurable up to `Svc.AsmFramerCfg.AsmMaxSize` bytes (128 bits by default), or disabled) to each TM or AOS Transfer Frame, producing Sync-Marked Transfer Frames so the ground side can acquire frame boundaries on a byte stream.
@@ -74,7 +81,8 @@ The CCSDS components can be stacked to provide multiple protocol layers. A typic
 
 The current CCSDS implementation does not support:
 
-- Multiple Virtual Channel Identifiers (VCIDs) — only a single VCID is available per TM Framer or TC Deframer instance.
+- Multiple Virtual Channel Identifiers (VCIDs) — only a single VCID is available per TM Framer, TC Deframer, USLP Framer or USLP Deframer instance.
+- USLP truncated frames, Operational Control Field, Insert Zone, protocol control commands, uplink segmentation, sequence-count validation and idle frames.
 
 ### Off Nominal
 

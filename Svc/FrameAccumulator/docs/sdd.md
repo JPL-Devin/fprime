@@ -62,7 +62,7 @@ State is held in the member variables declared in [`FrameAccumulator.hpp`](../Fr
 
 The `Svc::FrameAccumulator` accumulates the [Fw::Buffer](../../../Fw/Buffer/docs/sdd.md) objects into a circular buffer ([Utils::CircularBuffer](../../../Utils/Types/CircularBuffer.hpp)). 
 
-The component must be configured with a [`Svc::FrameDetector`](../FrameDetector.hpp) which is responsible for detecting frames in the circular buffer. An implementation of this for the F´ communications protocol is provided by `Svc::FrameDetectors::FprimeFrameDetector`.
+The component must be configured with a [`Svc::FrameDetector`](../FrameDetector.hpp) which is responsible for detecting frames in the circular buffer. The following implementations are provided: `Svc::FrameDetectors::FprimeFrameDetector` (F´ protocol), `Svc::FrameDetectors::CcsdsTcFrameDetector` (CCSDS TC) and `Svc::FrameDetectors::CcsdsUslpFrameDetector` (CCSDS USLP).
 
 The uplink frames need not be aligned on the buffer boundaries, and each frame may span one or more buffers.
 
