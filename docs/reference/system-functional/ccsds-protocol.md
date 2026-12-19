@@ -56,7 +56,7 @@ The AOS Framer implements the CCSDS Advanced Orbiting Systems (AOS) Space Data L
 
 ### Unified Space Data Link Protocol (USLP)
 
-The USLP Framer and USLP Deframer implement a restricted profile of the CCSDS Unified Space Data Link Protocol (732.1-B-3), and can be used in place of the TM Framer and TC Deframer. The USLP Framer builds fixed-size downlink Transfer Frames of `ComCfg.UslpFrameFixedSize` octets; the USLP Deframer extracts payload data from variable-length uplink Transfer Frames. `Svc::FrameDetectors::CcsdsUslpFrameDetector` is the matching Frame Accumulator detector. The supported profile is described in the component SDDs.
+The USLP Framer and USLP Deframer implement a restricted profile of the CCSDS Unified Space Data Link Protocol (732.1-B-3), and can be used in place of the TM Framer and TC Deframer. The USLP Framer builds downlink Transfer Frames that are either fixed-size (`ComCfg.UslpFrameFixedSize` octets, the default) or variable-length (sized to their payload, up to `ComCfg.UslpFrameFixedSize` octets); the USLP Deframer extracts payload data from variable-length uplink Transfer Frames. `Svc::FrameDetectors::CcsdsUslpFrameDetector` is the matching Frame Accumulator detector. The supported profile is described in the component SDDs.
 
 ### TM Synchronization (Attached Sync Marker)
 

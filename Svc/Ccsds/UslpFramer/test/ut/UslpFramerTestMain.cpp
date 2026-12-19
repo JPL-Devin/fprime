@@ -31,6 +31,16 @@ TEST(UslpFramer, testIdleFillGaps) {
     tester.testIdleFillGaps();
 }
 
+TEST(UslpFramer, testVariableLengthFraming) {
+    Svc::Ccsds::UslpFramerTester tester;
+    tester.testVariableLengthFraming();
+}
+
+TEST(UslpFramer, testVariableLengthInvalidSizes) {
+    Svc::Ccsds::UslpFramerTester tester;
+    tester.testVariableLengthInvalidSizes();
+}
+
 TEST(UslpFramer, testConfigureInvalidArgs) {
     Svc::Ccsds::UslpFramerTester tester;
     tester.testConfigureInvalidArgs();

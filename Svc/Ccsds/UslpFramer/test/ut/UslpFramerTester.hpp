@@ -28,6 +28,7 @@ class UslpFramerTester final : public UslpFramerGTestBase {
 
     // Maximum payload that fits in the fixed-size frame
     static constexpr FwSizeType PAYLOAD_CAPACITY = UslpFramer::UslpPayloadCapacity;
+    static constexpr FwSizeType VARIABLE_PAYLOAD_CAPACITY = UslpFramer::UslpVariablePayloadCapacity;
 
   public:
     // ----------------------------------------------------------------------
@@ -50,6 +51,8 @@ class UslpFramerTester final : public UslpFramerGTestBase {
     void testConfiguredSpacecraftId();
     void testVcfCountIncrementAndWrap();
     void testIdleFillGaps();
+    void testVariableLengthFraming();
+    void testVariableLengthInvalidSizes();
     void testConfigureInvalidArgs();
     void testInputBufferTooLarge();
     void testDataReturn();
@@ -92,6 +95,9 @@ class UslpFramerTester final : public UslpFramerGTestBase {
 
     //! Spacecraft ID expected in produced frames
     U16 m_spacecraftId = ComCfg::SpacecraftId;
+
+    //! Whether the component under test is configured for variable-length frames
+    bool m_variableLength = false;
 };
 
 }  // namespace Ccsds

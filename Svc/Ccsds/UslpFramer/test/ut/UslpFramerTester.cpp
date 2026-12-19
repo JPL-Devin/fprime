@@ -92,6 +92,32 @@ void UslpFramerTester ::testIdleFillGaps() {
     }
 }
 
+void UslpFramerTester ::testVariableLengthFraming() {
+    const U8 vcId = 4;
+    const U8 mapId = 2;
+    this->m_variableLength = true;
+    this->component.configure(vcId, ComCfg::SpacecraftId, mapId, UslpFramer::FrameLengthMode::VARIABLE);
+
+    // Smallest payload, a nominal payload, and the largest payload (frame fills the member buffer)
+    const FwSizeType sizes[3] = {1, 100, VARIABLE_PAYLOAD_CAPACITY};
+    U32 expectedVcfCount = 0;
+    for (FwSizeType i = 0; i < FW_NUM_ARRAY_ELEMENTS(sizes); i++) {
+        this->frameAndVerify(sizes[i], vcId, mapId, expectedVcfCount);
+        expectedVcfCount++;
+    }
+}
+
+void UslpFramerTester ::testVariableLengthInvalidSizes() {
+    this->component.configure(0, ComCfg::SpacecraftId, 0, UslpFramer::FrameLengthMode::VARIABLE);
+    ComCfg::FrameContext defaultContext;
+    // An empty payload cannot be framed: there is no idle fill in a variable-length frame
+    Fw::Buffer emptyBuffer(this->m_payload, 0);
+    ASSERT_DEATH_IF_SUPPORTED(this->invoke_to_dataIn(0, emptyBuffer, defaultContext), "UslpFramer.cpp");
+    // One octet more than the variable-length payload capacity
+    Fw::Buffer tooLargeBuffer(this->m_payload, VARIABLE_PAYLOAD_CAPACITY + 1);
+    ASSERT_DEATH_IF_SUPPORTED(this->invoke_to_dataIn(0, tooLargeBuffer, defaultContext), "UslpFramer.cpp");
+}
+
 void UslpFramerTester ::testConfigureInvalidArgs() {
     // Largest valid VCID (62) and 4-bit MAP ID are accepted
     this->component.configure(0x3E, ComCfg::SpacecraftId, 0xF);
@@ -153,8 +179,13 @@ void UslpFramerTester ::buildExpectedFrame(const U8* payload, FwSizeType payload
     frame[2] = static_cast<U8>(tfvnScidVcidMap >> 8);
     frame[3] = static_cast<U8>(tfvnScidVcidMap);
 
+    // Variable-length frames: 1-octet TFDF header (no First Header Pointer), no idle fill
+    const FwSizeType tfdzStart = this->m_variableLength ? 12 : 14;
+    const FwSizeType frameSize =
+        this->m_variableLength ? (tfdzStart + payloadSize + 2) : static_cast<FwSizeType>(ComCfg::UslpFrameFixedSize);
+
     // Octets 4-5: Frame Length = total frame octets minus 1
-    const U16 frameLength = static_cast<U16>(ComCfg::UslpFrameFixedSize - 1);
+    const U16 frameLength = static_cast<U16>(frameSize - 1);
     frame[4] = static_cast<U8>(frameLength >> 8);
     frame[5] = static_cast<U8>(frameLength);
 
@@ -168,20 +199,17 @@ void UslpFramerTester ::buildExpectedFrame(const U8* payload, FwSizeType payload
     frame[9] = static_cast<U8>(vcfCount >> 8);
     frame[10] = static_cast<U8>(vcfCount);
 
-    // Octet 11: TFDF header - construction rule 000, UPID 0b00000
-    frame[11] = static_cast<U8>((USLPTfdfSubfields::RULE_PACKETS_SPANNING << USLPTfdfSubfields::rulesOffset) |
+    // Octet 11: TFDF header - construction rule 000 (fixed) or 111 (variable), UPID 0b00000
+    frame[11] = static_cast<U8>(((this->m_variableLength ? 0x7 : 0x0) << USLPTfdfSubfields::rulesOffset) |
                                 USLPTfdfSubfields::UPID_SPACE_PACKETS);
 
-    // Octets 12-13: First Header Pointer = 0
-    frame[12] = 0;
-    frame[13] = 0;
+    // Fixed-length frames only: octets 12-13 are the First Header Pointer = 0 (already zeroed)
 
     // TFDZ: payload
-    const FwSizeType tfdzStart = 14;
     ::memcpy(&frame[tfdzStart], payload, payloadSize);
 
-    // TFDZ: Encapsulation Idle Packet fill
-    const FwSizeType fecfStart = ComCfg::UslpFrameFixedSize - 2;
+    // TFDZ: Encapsulation Idle Packet fill (the gap is always 0 for variable-length frames)
+    const FwSizeType fecfStart = frameSize - 2;
     FwSizeType index = tfdzStart + payloadSize;
     const FwSizeType gap = fecfStart - index;
     const U8 idleFirstOctet =
@@ -209,7 +237,11 @@ void UslpFramerTester ::buildExpectedFrame(const U8* payload, FwSizeType payload
 }
 
 void UslpFramerTester ::frameAndVerify(FwSizeType payloadSize, U8 vcId, U8 mapId, U32 expectedVcfCount) {
-    ASSERT_LE(payloadSize, static_cast<FwSizeType>(PAYLOAD_CAPACITY));
+    ASSERT_LE(payloadSize,
+              static_cast<FwSizeType>(this->m_variableLength ? VARIABLE_PAYLOAD_CAPACITY : PAYLOAD_CAPACITY));
+    // Independent of the component: 7 + 4 + 1 + 2 octets of overhead for a variable-length frame
+    const FwSizeType expectedFrameSize =
+        this->m_variableLength ? (payloadSize + 14) : static_cast<FwSizeType>(ComCfg::UslpFrameFixedSize);
     for (FwSizeType i = 0; i < payloadSize; i++) {
         this->m_payload[i] = static_cast<U8>(i & 0xFF);
     }
@@ -233,16 +265,16 @@ void UslpFramerTester ::frameAndVerify(FwSizeType payloadSize, U8 vcId, U8 mapId
     ASSERT_EQ(this->fromPortHistory_dataOut->at(frameIndex).context, context);
 
     Fw::Buffer outBuffer = this->fromPortHistory_dataOut->at(frameIndex).data;
-    ASSERT_EQ(outBuffer.getSize(), ComCfg::UslpFrameFixedSize);
+    ASSERT_EQ(outBuffer.getSize(), expectedFrameSize);
 
     // Byte-exact comparison against the hand-built expected frame
     this->buildExpectedFrame(this->m_payload, payloadSize, vcId, mapId, expectedVcfCount);
-    for (FwSizeType i = 0; i < ComCfg::UslpFrameFixedSize; i++) {
+    for (FwSizeType i = 0; i < expectedFrameSize; i++) {
         ASSERT_EQ(outBuffer.getData()[i], this->m_expectedFrame[i]) << "Frame mismatch at octet " << i;
     }
 
     // Verify the frame parses back: FECF matches a CRC16 recomputed over the received frame
-    const FwSizeType fecfStart = ComCfg::UslpFrameFixedSize - 2;
+    const FwSizeType fecfStart = expectedFrameSize - 2;
     const U16 recomputedCrc = Ccsds::Utils::CRC16::compute(outBuffer.getData(), static_cast<U32>(fecfStart));
     const U16 receivedCrc =
         static_cast<U16>((outBuffer.getData()[fecfStart] << 8) | outBuffer.getData()[fecfStart + 1]);

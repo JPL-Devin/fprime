@@ -24,7 +24,7 @@ class UslpFramer final : public UslpFramerComponentBase {
     static constexpr FwSizeType VCF_COUNT_LENGTH = sizeof(U32);
     //! Length in octets of the First Header Pointer field of the TFDF header (4.1.4.2.4)
     static constexpr FwSizeType FHP_LENGTH = sizeof(U16);
-    //! Total overhead: primary header (7) + VCF count (4) + TFDF header (3) + FECF (2)
+    //! Fixed-length frame overhead: primary header (7) + VCF count (4) + TFDF header (3) + FECF (2)
     static constexpr FwSizeType FRAME_OVERHEAD = USLPHeader::SERIALIZED_SIZE + VCF_COUNT_LENGTH +
                                                  USLPTfdfHeader::SERIALIZED_SIZE + FHP_LENGTH +
                                                  USLPTrailer::SERIALIZED_SIZE;
@@ -37,6 +37,10 @@ class UslpFramer final : public UslpFramerComponentBase {
                   "USLP Frame Fixed Size must fit in the 16-bit Frame Length field (total octets minus 1)");
 
     static constexpr FwSizeType UslpPayloadCapacity = ComCfg::UslpFrameFixedSize - FRAME_OVERHEAD;
+    //! Variable-length frame overhead: the TFDF header has no First Header Pointer (construction rule 111)
+    static constexpr FwSizeType VARIABLE_FRAME_OVERHEAD = FRAME_OVERHEAD - FHP_LENGTH;
+    //! Largest payload of a variable-length frame, bounded by the member frame buffer
+    static constexpr FwSizeType UslpVariablePayloadCapacity = ComCfg::UslpFrameFixedSize - VARIABLE_FRAME_OVERHEAD;
 
     // Ensure the frame can hold any packet coming from the F Prime communications stack.
     // Unlike TM, no extra idle-packet room is needed: a zero-octet gap requires no fill
@@ -53,6 +57,12 @@ class UslpFramer final : public UslpFramerComponentBase {
     };
 
   public:
+    //! Length of the Transfer Frames produced (managed parameter of the Physical Channel)
+    enum class FrameLengthMode : U8 {
+        FIXED,     //!< Frames of ComCfg::UslpFrameFixedSize octets, completed with an Encapsulation Idle Packet
+        VARIABLE,  //!< Frames sized to their payload, no idle fill
+    };
+
     // ----------------------------------------------------------------------
     // Component construction and destruction
     // ----------------------------------------------------------------------
@@ -66,13 +76,15 @@ class UslpFramer final : public UslpFramerComponentBase {
 
     //! Configure the UslpFramer
     //!
-    //! By default, the UslpFramer uses the spacecraft ID set in the config/ComCfg.fpp file, VCID 0 and MAP ID 0.
+    //! By default, the UslpFramer uses the spacecraft ID set in the config/ComCfg.fpp file, VCID 0, MAP ID 0
+    //! and fixed-length frames.
     //! Must be called before the first frame is produced.
     //!
     //! \param vcId Virtual Channel ID (0 to 62, per CCSDS 732.1-B-3 4.1.2.4; 63 is reserved for Only Idle Data frames)
     //! \param spacecraftId Spacecraft ID (16 bits, per CCSDS 732.1-B-3 4.1.2.2.3)
     //! \param mapId Multiplexer Access Point ID (4 bits, per CCSDS 732.1-B-3 4.1.2.5)
-    void configure(U8 vcId, U16 spacecraftId, U8 mapId);
+    //! \param frameLengthMode Fixed-length (default) or variable-length frames
+    void configure(U8 vcId, U16 spacecraftId, U8 mapId, FrameLengthMode frameLengthMode = FrameLengthMode::FIXED);
 
   private:
     // ----------------------------------------------------------------------
@@ -117,8 +129,8 @@ class UslpFramer final : public UslpFramerComponentBase {
     // Members
     // ----------------------------------------------------------------------
   private:
-    // Because the USLP protocol uses fixed width frames, and only one frame is in transit between ComQueue and
-    // ComInterface at a time, we can use a member fixed-size buffer to hold the frame data
+    // Because frames are at most ComCfg::UslpFrameFixedSize octets, and only one frame is in transit between
+    // ComQueue and ComInterface at a time, we can use a member fixed-size buffer to hold the frame data
     U8 m_frameBuffer[ComCfg::UslpFrameFixedSize] = {};                 //!< Buffer to hold the frame data
     BufferOwnershipState m_bufferState = BufferOwnershipState::OWNED;  //!< whether m_frameBuffer is owned by UslpFramer
 
@@ -126,6 +138,7 @@ class UslpFramer final : public UslpFramerComponentBase {
     U16 m_spacecraftId = ComCfg::SpacecraftId;  //!< Spacecraft ID written in the primary header - 16 bits
     U8 m_vcId;                                  //!< Virtual Channel ID - 6 bits
     U8 m_mapId;                                 //!< Multiplexer Access Point ID - 4 bits
+    FrameLengthMode m_frameLengthMode = FrameLengthMode::FIXED;  //!< Fixed-length or variable-length frames
 };
 
 }  // namespace Ccsds

@@ -23,7 +23,7 @@ UslpFramer ::UslpFramer(const char* const compName)
 
 UslpFramer ::~UslpFramer() {}
 
-void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
+void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId, FrameLengthMode frameLengthMode) {
     // Virtual Channel ID is 6 bits (per CCSDS 732.1-B-3 Section 4.1.2.4). The all-ones value (63) is reserved
     // for Only Idle Data Transfer Frames (Section 4.1.4.1.7) and cannot carry user data
     FW_ASSERT(vcId < (USLPHeaderSubfields::virtualChannelIdMask >> USLPHeaderSubfields::virtualChannelIdOffset),
@@ -34,6 +34,7 @@ void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
     this->m_vcId = vcId;
     this->m_spacecraftId = spacecraftId;
     this->m_mapId = mapId;
+    this->m_frameLengthMode = frameLengthMode;
 }
 
 // ----------------------------------------------------------------------
@@ -43,7 +44,14 @@ void UslpFramer ::configure(U8 vcId, U16 spacecraftId, U8 mapId) {
 void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {
     // Bare com and file buffers always fit (static_asserts on UslpPayloadCapacity). Anything larger,
     // e.g. an oversized upstream aggregate, is an integration error
-    FW_ASSERT(data.getSize() <= UslpPayloadCapacity, static_cast<FwAssertArgType>(data.getSize()));
+    const bool isVariable = (this->m_frameLengthMode == FrameLengthMode::VARIABLE);
+    const FwSizeType payloadCapacity = isVariable ? UslpVariablePayloadCapacity : UslpPayloadCapacity;
+    FW_ASSERT(data.getSize() <= payloadCapacity, static_cast<FwAssertArgType>(data.getSize()));
+    // A variable-length frame carries at least one octet of data: there is no idle fill to complete it
+    FW_ASSERT((not isVariable) || (data.getSize() > 0));
+    // Total frame size: sized to the payload for variable-length frames
+    const FwSizeType frameSize =
+        isVariable ? (VARIABLE_FRAME_OVERHEAD + data.getSize()) : static_cast<FwSizeType>(ComCfg::UslpFrameFixedSize);
     FW_ASSERT(this->m_bufferState == BufferOwnershipState::OWNED, static_cast<FwAssertArgType>(this->m_bufferState));
 
     // -----------------------------------------------
@@ -80,7 +88,7 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
 
     header.set_tfvnScidVcidMap(tfvnScidVcidMap);
     // Frame Length: total frame octets minus 1 (Standard 4.1.2.7)
-    header.set_frameLength(static_cast<U16>(ComCfg::UslpFrameFixedSize - 1));
+    header.set_frameLength(static_cast<U16>(frameSize - 1));
     header.set_flags(flags);
 
     // -------------------------------------------------
@@ -88,7 +96,7 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
     // -------------------------------------------------
     Fw::SerializeStatus status;
     // Create frame Fw::Buffer using member data field
-    Fw::Buffer frameBuffer = Fw::Buffer(this->m_frameBuffer, sizeof(this->m_frameBuffer));
+    Fw::Buffer frameBuffer = Fw::Buffer(this->m_frameBuffer, frameSize);
     auto frameSerializer = frameBuffer.getSerializer();
     status = frameSerializer.serializeFrom(header);
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
@@ -98,18 +106,22 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
     this->m_vcFrameCount++;  // U32 intended to wrap around (modulo 2^32)
 
-    // TFDF header (Standard 4.1.4.2): construction rule 000 (fixed-length TFDZ,
-    // packets spanning frames) and UPID 0b00000 (Space/Encapsulation Packets)
+    // TFDF header (Standard 4.1.4.2) with UPID 0b00000 (Space/Encapsulation Packets). Construction rule:
+    // 000 (fixed-length TFDZ, packets spanning frames) or 111 (variable-length TFDZ, no segmentation)
+    const U8 rule = isVariable ? static_cast<U8>(USLPTfdfSubfields::RULE_NO_SEGMENTATION)
+                               : static_cast<U8>(USLPTfdfSubfields::RULE_PACKETS_SPANNING);
     USLPTfdfHeader tfdfHeader;
     tfdfHeader.set_rulesAndUpid(
-        static_cast<U8>((USLPTfdfSubfields::RULE_PACKETS_SPANNING << USLPTfdfSubfields::rulesOffset) |
-                        USLPTfdfSubfields::UPID_SPACE_PACKETS));
+        static_cast<U8>((rule << USLPTfdfSubfields::rulesOffset) | USLPTfdfSubfields::UPID_SPACE_PACKETS));
     status = frameSerializer.serializeFrom(tfdfHeader);
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
 
-    // First Header Pointer: always 0, the packet is aligned to the start of the TFDZ (Standard 4.1.4.2.4)
-    status = frameSerializer.serializeFrom(static_cast<U16>(0));
-    FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
+    if (not isVariable) {
+        // First Header Pointer: always 0, the packet is aligned to the start of the TFDZ (Standard 4.1.4.2.4).
+        // The field is absent for construction rule 111
+        status = frameSerializer.serializeFrom(static_cast<U16>(0));
+        FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
+    }
 
     // -------------------------------------------------
     // Transfer Frame Data Zone
@@ -117,8 +129,10 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
     status = frameSerializer.serializeFrom(data.getData(), data.getSize(), Fw::Serialization::OMIT_LENGTH);
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
 
-    // As per Standard 4.1.4.3.4, complete the fixed-length TFDZ with an Encapsulation Idle Packet
-    this->fill_with_idle_packet(frameSerializer);
+    if (not isVariable) {
+        // As per Standard 4.1.4.3.4, complete the fixed-length TFDZ with an Encapsulation Idle Packet
+        this->fill_with_idle_packet(frameSerializer);
+    }
 
     // -------------------------------------------------
     // Trailer (FECF, Standard 4.1.6)
@@ -126,10 +140,10 @@ void UslpFramer ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const Co
     USLPTrailer trailer;
     // Compute CRC over the entire frame buffer minus the FECF trailer (Standard 4.1.6)
     U16 crc =
-        Ccsds::Utils::CRC16::compute(frameBuffer.getData(), sizeof(this->m_frameBuffer) - USLPTrailer::SERIALIZED_SIZE);
+        Ccsds::Utils::CRC16::compute(frameBuffer.getData(), static_cast<U32>(frameSize - USLPTrailer::SERIALIZED_SIZE));
     trailer.set_fecf(crc);
     // Move the serializer pointer to the end of the location where the trailer will be serialized
-    status = frameSerializer.moveSerToOffset(ComCfg::UslpFrameFixedSize - USLPTrailer::SERIALIZED_SIZE);
+    status = frameSerializer.moveSerToOffset(frameSize - USLPTrailer::SERIALIZED_SIZE);
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
     status = frameSerializer.serializeFrom(trailer);
     FW_ASSERT(status == Fw::FW_SERIALIZE_OK, status);
@@ -150,7 +164,8 @@ void UslpFramer ::dataReturnIn_handler(FwIndexType portNum,
                                        const ComCfg::FrameContext& context) {
     // Assert that the returned buffer is the member frame buffer, and set ownership state
     FW_ASSERT(frameBuffer.getData() == this->m_frameBuffer);
-    FW_ASSERT(frameBuffer.getSize() == sizeof(this->m_frameBuffer),
+    // Variable-length frames are shorter than the member buffer
+    FW_ASSERT(frameBuffer.getSize() <= sizeof(this->m_frameBuffer),
               static_cast<FwAssertArgType>(frameBuffer.getSize()));
     this->m_bufferState = BufferOwnershipState::OWNED;
 }

@@ -22,7 +22,7 @@ module ComCfg {
     @ Upper Bound on Fixed size of CCSDS AOS frames
     constant AosMaxFrameFixedSize = 1536
 
-    @ Fixed size of CCSDS USLP downlink frames. Must hold the largest payload sent to Svc.Ccsds.UslpFramer
+    @ Fixed size of CCSDS USLP downlink frames, and maximum size of variable-length ones. Must hold the largest payload sent to Svc.Ccsds.UslpFramer
     @ (e.g. a Space Packet wrapping a full com buffer or file buffer, or an upstream aggregate) plus 16 octets of frame overhead:
     @ primary header (7), VCF count (4), TFDF header (3) and FECF (2)
     dictionary constant UslpFrameFixedSize = 1025
